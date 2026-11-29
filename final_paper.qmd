@@ -407,6 +407,7 @@ selection, revised data vintage, predictive not causal), one extension. -->
 
 <!-- OWNER: Dawson. Add software and package versions, the Stage 1 and
 Stage 2 revision record, and the contribution statement. -->
+```
 
 The data are the instructor-provided monthly FRED files in `data/`. The shared
 loader builds the quarterly series, the harness runs every model on the same
@@ -601,6 +602,30 @@ knitr::kable(sd_by_period, digits = 2, booktabs = TRUE,
 ## Forecast-comparison tests {.unnumbered}
 
 <!-- OWNER: Jana. Full DM-HLN output. -->
+
+```{r}
+#| label: dm-hln-tests
+#| results: asis
+source("R/06_dm_hln_jana.R")
+
+tables <- compute_all_dm_hln_tables(results)
+
+# Display Table 1
+#knitr::kable(tables$Table1_Benchmark, booktabs = TRUE,
+#             caption = "DM–HLN tests against the 4Q average benchmark.")
+
+# Display Tables 2 through 6
+knitr::kable(tables$Table2_Gap_vs_AR, booktabs = TRUE,
+             caption = "DM–HLN tests: Gap AR versus AR(p).")
+knitr::kable(tables$Table3_PC_vs_Direct, booktabs = TRUE,
+             caption = "DM–HLN tests: Phillips curve versus Direct AR.")
+knitr::kable(tables$Table4_LL_vs_AR, booktabs = TRUE,
+             caption = "DM–HLN tests: Local-level model versus AR(p).")
+knitr::kable(tables$Table5_VAR_vs_AR, booktabs = TRUE,
+             caption = "DM–HLN tests: VAR versus AR(p).")
+# knitr::kable(tables$Table6_Comb_vs_Best, booktabs = TRUE,
+#              caption = "DM–HLN tests: Forecast combinations versus best individual model (Fixed gap).")
+```
 
 ## Monitoring output {.unnumbered}
 
