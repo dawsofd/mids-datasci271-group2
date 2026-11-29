@@ -46,6 +46,7 @@ library(slider)
 source("R/01_data.R")
 source("R/02_harness.R")
 source("R/04_evaluation_odysseus.R")
+source("R/06_combinations_odysseus.R")
 
 # every team member's model file
 for (f in sort(list.files("R", pattern = "^0[35]_models_.*\\.R$", full.names = TRUE))) {
@@ -73,7 +74,7 @@ series_names <- c("CPI inflation", "Unemployment", "3-month T-bill rate")
 ```{r}
 #| label: run-models
 #| include: false
-# labels used in every results table; a model is skipped until its function exists
+# labels used in every results table
 model_fns <- c(
   "Random walk"    = "model_rw",
   "4Q average"     = "model_4q",
@@ -83,18 +84,13 @@ model_fns <- c(
   "Fixed gap"      = "model_gap_fixed",
   "Phillips curve" = "phillips_model",
   "VAR"            = "model_var",
-  # Jana: confirm the function name for the local-level model
   "Local level"    = "model_local_level"
 )
-available <- model_fns[vapply(model_fns, exists, logical(1))]
-models <- lapply(available, get)
+models <- lapply(model_fns, get)
 
 results <- run_harness(q, models)
+results <- add_stage3_combinations(results)
 check_counts(results)
-
-# Odysseus: add the equal-weight and inverse-RMSE combinations to `results`
-# here, labeled "Equal weight" and "Inverse RMSE", once all seven component
-# models are available.
 
 # frozen forecasts: saved once, before any evaluation
 dir.create("results", showWarnings = FALSE)
@@ -255,7 +251,12 @@ g_t = pi_t - tau_t, gap AR, and the fixed 0.46 persistence. -->
 
 ## Phillips-curve forecast
 
-<!-- OWNER: Odysseus. Direct equation adding UNRATE; predictive, not causal. -->
+The direct AR estimates a separate equation for each horizon, regressing
+inflation at $t+h$ on inflation at $t$ and its lags. The Phillips-curve
+forecast adds unemployment at $t$ to the same equation. Both select the
+inflation lag order by BIC over $p=1,\ldots,4$ at each origin and use only
+training pairs whose target is already observed. Comparing the two forecasts
+shows whether unemployment adds predictive information.
 
 ## Constant-coefficient VAR
 
@@ -270,16 +271,17 @@ Kalman-filter level as the forecast. -->
 
 ## Forecast combinations
 
-<!-- OWNER: Odysseus. Equal-weight and inverse-RMSE combinations of the seven
-component models, separately by origin and horizon, using only past errors. -->
+We combine the AR($p$), direct AR, gap AR, fixed gap, Phillips curve, VAR and
+local-level forecasts. The two benchmarks are evaluated separately. The
+equal-weight forecast averages the seven predictions at each origin and
+horizon. The inverse-RMSE forecast uses only errors whose targets have been
+observed by that origin, calculated separately for each horizon. It uses
+equal weights until all seven models have at least eight such errors, then
+weights each prediction in proportion to the reciprocal of its past RMSE.
 
 # Historical out-of-sample results
 
 ## Main historical accuracy results through 2019Q4
-
-<!-- OWNER: Odysseus. Table below is generated from the current `results`
-and updates automatically as models are added. Add MAE evidence and
-mean-error direction, and the discussion the template asks for. -->
 
 ```{r}
 #| label: tbl-main
@@ -292,6 +294,21 @@ knitr::kable(main_tbl, digits = 3, booktabs = TRUE,
   col.names = c("Model", "rRMSE, h=1", "rRMSE, h=4", "rRMSE, h=8"),
   caption = "Relative RMSE against the four-quarter average, targets through 2019Q4.")
 ```
+
+Fixed gap had the lowest RMSE at all three horizons. At one quarter, the
+improvement over the four-quarter average was about 1.2%, and their MAEs
+were nearly identical. The local-level model also edged the benchmark on
+one-quarter RMSE and had the lowest MAE. At four and eight quarters, fixed
+gap improved on the benchmark in both RMSE and MAE. Gap AR and both
+combinations also beat the benchmark on RMSE at those horizons. The
+local-level forecast edged it at eight quarters.
+
+The two combinations performed similarly. Inverse-RMSE weighting reduced
+RMSE by less than 0.005 percentage points relative to equal weighting at
+four and eight quarters, with a slightly higher error at one quarter. The
+combinations had negative mean errors, so they tended to overpredict,
+especially at eight quarters. The full comparison, including MAE and mean
+error, is in Appendix B.
 
 ## Planned forecast-comparison tests
 
@@ -313,10 +330,6 @@ therefore be read with care.
 
 # Selection of the forecasting model
 
-<!-- OWNER: Odysseus. Apply the guide's rule using only targets through
-2019Q4. The table below is provisional and updates as models are added;
-apply the simplicity rule when scores differ by less than 0.01. -->
-
 $$
 Score_j=\frac{rRMSE_{j,1}+rRMSE_{j,4}+rRMSE_{j,8}}{3}
 $$
@@ -330,6 +343,11 @@ knitr::kable(selection, digits = 3, booktabs = TRUE,
   col.names = c("Model", "rRMSE, h=1", "rRMSE, h=4", "rRMSE, h=8", "Score"),
   caption = "Selection scores, targets through 2019Q4 (lower is better).")
 ```
+
+The fixed-persistence gap model is selected for monitoring. Its average
+relative RMSE through 2019Q4 was 0.944, compared with 0.978 for the next
+model, gap AR. The difference exceeds 0.01, so the simplicity rule does not
+change the selection.
 
 # Post-2020 evaluation and monitoring
 
@@ -447,6 +465,13 @@ in `R/`. To reproduce the paper, open the R project and render
 #| echo: true
 ```
 
+```{r}
+#| label: code-combinations-odysseus
+#| file: R/06_combinations_odysseus.R
+#| eval: false
+#| echo: true
+```
+
 Code chunks in this report:
 
 ```{r}
@@ -458,13 +483,12 @@ Code chunks in this report:
 
 # Appendix B - Complete forecast results {.unnumbered}
 
-<!-- OWNER: Odysseus. -->
-
 ```{r}
 #| label: tbl-full-results
 knitr::kable(scores, digits = 3, booktabs = TRUE,
   col.names = c("Model", "h", "n", "RMSE", "Relative RMSE", "MAE", "Mean error"),
-  caption = "Complete forecast accuracy, targets through 2019Q4, ordered by RMSE within horizon.")
+  caption =
+    "Complete forecast accuracy through 2019Q4, ranked by RMSE within horizon.")
 ```
 
 # Appendix C - Supporting diagnostics {.unnumbered}
@@ -594,7 +618,12 @@ knitr::kable(sd_by_period, digits = 2, booktabs = TRUE,
 
 ## Forecast combinations, complete comparison, and selection {.unnumbered}
 
-<!-- OWNER: Odysseus. -->
+The combined forecasts use the same 80, 77 and 73 target quarters as the
+individual models, respectively for horizons 1, 4 and 8. The first
+inverse-RMSE weights are used at origins 2001Q4, 2002Q3 and 2003Q3,
+respectively. At each of those origins the eighth forecast error is observed.
+The relative-RMSE benchmark and the selection score use the same
+horizon-specific samples for every model.
 
 ## Monitoring {.unnumbered}
 
