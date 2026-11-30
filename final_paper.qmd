@@ -332,11 +332,132 @@ change the selection.
 
 # Step 7: Monitoring
 
-<!-- OWNER: Dawson. Estimate the selected model once through 2019Q4 and keep
-it fixed. Record the model, fixed parameters, and limits (CL = mean error,
-LCL/UCL = mean -/+ 3 SD of historical one-step fitted errors) before looking
-at post-2020 data. Then one-step forecasts at each post-2020 origin, RMSE,
-MAE, mean error, forecast-vs-actual plot, and error plot against the limits. -->
+<!-- OWNER: Dawson. -->
+
+The selected model is the fixed-persistence gap forecast. Its settings were
+fixed before any post-2020 data were used: the local mean
+$\tau_t=0.95\tau_{t-1}+0.05\pi_t$, started at $\tau_{1960Q1}=\pi_{1960Q1}$,
+and gap persistence 0.46. The model has no estimated coefficients, so
+"estimate once through 2019Q4 and keep fixed" means these two values never
+change. The one-step forecast made at origin $t-1$ is
+
+$$
+\hat\pi_{t|t-1}=\tau_{t-1}+0.46\,(\pi_{t-1}-\tau_{t-1}),
+\qquad e_t=\pi_t-\hat\pi_{t|t-1}.
+$$
+
+The local mean is a one-sided filter, so $\tau_{t-1}$ uses only inflation
+through $t-1$. After 2019Q4 the same recursion simply continues as each new
+quarter is observed; nothing is re-estimated. The monitoring limits come from
+the historical one-step fitted errors, 1960Q2-2019Q4.
+
+```{r}
+#| label: monitoring-setup
+mon <- q |>
+  as_tibble() |>
+  select(qtr, infl) |>
+  mutate(tau = calc_local_mean(infl, alpha = 0.05),
+         forecast = dplyr::lag(tau) + 0.46 * (dplyr::lag(infl) - dplyr::lag(tau)),
+         error = infl - forecast) |>
+  filter(!is.na(error))
+
+# guard: these one-step forecasts match the harness's fixed-gap h = 1
+# forecasts for every target 2000Q1-2019Q4
+harness_h1 <- results |>
+  filter(model == "Fixed gap", h == 1) |>
+  select(qtr = target, harness = forecast) |>
+  left_join(mon, by = "qtr")
+stopifnot(nrow(harness_h1) == 80,
+          max(abs(harness_h1$harness - harness_h1$forecast)) < 1e-10)
+
+# limits from the pre-2020 fitted errors only
+pre <- mon |> filter(qtr <= yearquarter("2019 Q4"))
+CL  <- mean(pre$error)
+s_e <- sd(pre$error)
+LCL <- CL - 3 * s_e
+UCL <- CL + 3 * s_e
+
+post <- mon |>
+  filter(qtr >= yearquarter("2020 Q1")) |>
+  mutate(outside = error < LCL | error > UCL)
+
+knitr::kable(
+  tibble(Quantity = c("Fitted errors used", "CL (mean error)", "SD of errors",
+                      "LCL (CL - 3 SD)", "UCL (CL + 3 SD)"),
+         Value = c(as.character(nrow(pre)), sprintf("%.2f", c(CL, s_e, LCL, UCL)))),
+  digits = 2, booktabs = TRUE,
+  caption = "Monitoring limits from one-step fitted errors, 1960Q2-2019Q4 (percentage points).")
+```
+
+```{r}
+#| label: tbl-monitoring-accuracy
+acc <- function(e) c(n = length(e), RMSE = sqrt(mean(e^2)),
+                     MAE = mean(abs(e)), ME = mean(e))
+hist_h1 <- mon |>
+  filter(qtr >= yearquarter("2000 Q1"), qtr <= yearquarter("2019 Q4"))
+post_late <- post |> filter(qtr >= yearquarter("2023 Q1"))
+mon_acc <- rbind(
+  "2000Q1-2019Q4 (historical comparison)" = acc(hist_h1$error),
+  "2020Q1-2026Q2 (post-2020)"             = acc(post$error),
+  "2023Q1-2026Q2 (post-2020, after surge)" = acc(post_late$error))
+knitr::kable(mon_acc, digits = 3, booktabs = TRUE,
+  caption = "Fixed-gap one-step accuracy before and after 2020.")
+```
+
+```{r}
+#| label: fig-monitoring-forecast
+#| fig-width: 7
+#| fig-height: 2.8
+#| fig-cap: "Fixed-gap one-step forecasts and actual inflation, 2020Q1-2026Q2."
+post |>
+  select(qtr, Actual = infl, Forecast = forecast) |>
+  tidyr::pivot_longer(-qtr, names_to = "series", values_to = "value") |>
+  ggplot(aes(x = as.Date(qtr), y = value, color = series, linetype = series)) +
+  geom_line() +
+  geom_point(size = 1) +
+  scale_color_manual(values = c(Actual = "black", Forecast = "#246B8E")) +
+  labs(x = NULL, y = "Inflation (%)", color = NULL, linetype = NULL) +
+  theme(legend.position = "top")
+```
+
+```{r}
+#| label: fig-monitoring-chart
+#| fig-width: 7
+#| fig-height: 2.8
+#| fig-cap: "Post-2020 one-step errors against the monitoring limits. Solid line is CL; dashed lines are LCL and UCL."
+ggplot(post, aes(x = as.Date(qtr), y = error)) +
+  geom_hline(yintercept = CL) +
+  geom_hline(yintercept = c(LCL, UCL), linetype = "dashed", color = "firebrick") +
+  geom_line(color = "gray50") +
+  geom_point(aes(shape = outside), size = 1.6) +
+  scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 4), guide = "none") +
+  labs(x = NULL, y = "Error (pp)")
+```
+
+```{r}
+#| label: monitoring-summary
+surge <- post |> filter(qtr >= yearquarter("2021 Q1"), qtr <= yearquarter("2022 Q2"))
+largest <- post |> slice_max(abs(error), n = 1)
+```
+
+The limits are wide, `r sprintf("%.2f", LCL)` to `r sprintf("%.2f", UCL)`
+percentage points, because the historical errors include the 1970s and
+2008Q4. `r if (sum(post$outside) == 0) "No post-2020 error falls outside them" else paste(sum(post$outside), "post-2020 errors fall outside them")`;
+the largest is `r sprintf("%.2f", largest$error)` in `r format(largest$qtr)`.
+Post-2020 one-step RMSE (`r sprintf("%.2f", mon_acc[2, "RMSE"])`) is lower
+than over 2000-2019 (`r sprintf("%.2f", mon_acc[1, "RMSE"])`), so overall
+variability did not increase.
+
+The errors are not patternless, however. During the 2021-2022 surge,
+`r sum(surge$error > 0)` of `r nrow(surge)` errors from 2021Q1 to 2022Q2 were
+positive, with a mean of `r sprintf("%.2f", mean(surge$error))` percentage
+points: the model repeatedly underpredicted rising inflation, because the
+slow-moving local mean and the 0.46 gap persistence pull each forecast back
+toward the pre-surge level. The run ended when inflation fell in 2022Q3
+(error `r sprintf("%.2f", post$error[post$qtr == yearquarter("2022 Q3")])`).
+From 2023Q1 onward the mean error is `r sprintf("%.2f", mon_acc[3, "ME"])`
+and RMSE is `r sprintf("%.2f", mon_acc[3, "RMSE"])`, with no further run of
+same-sign errors.
 
 # Step 8: Conclusions
 
@@ -345,11 +466,66 @@ supported / partially supported / not supported / inconclusive, citing
 models, horizons, RMSE differences, and DM-HLN results (Claim 5: the
 monitoring chart, errors outside limits, bias or variability patterns). -->
 
-1. **A simple benchmark is difficult to beat consistently.**
+```{r}
+#| label: claim-tests
+# Claim 1: every model against the benchmark, summarized by model
+claim1 <- tables$Table1_Benchmark |>
+  group_by(Comparison) |>
+  summarise(lower_RMSE_horizons = sum(`RMSE diff` < 0),
+            significant_and_lower = sum(`RMSE diff` < 0 & `p-value` < 0.05),
+            min_p = min(`p-value`), .groups = "drop") |>
+  arrange(min_p)
+knitr::kable(claim1, digits = 3, booktabs = TRUE,
+  col.names = c("Comparison", "Horizons with lower RMSE",
+                "Lower and significant", "Smallest p-value"),
+  caption = "Claim 1: DM-HLN tests of every model against the four-quarter average.")
+
+# Claim 3 pairs not covered in Step 5
+claim3 <- bind_rows(lapply(c(1L, 4L, 8L), function(hh) bind_rows(
+  run_dm_hln(results, "Gap AR", "Fixed gap", hh),
+  run_dm_hln(results, "Inverse RMSE", "Equal weight", hh)))) |>
+  arrange(Comparison, h) |>
+  select(Comparison, h, `RMSE diff`, `DM-HLN stat`, `p-value`)
+knitr::kable(claim3, booktabs = TRUE,
+  caption = "Claim 3: additional DM-HLN tests (more complex model listed first).")
+```
+
+<!-- OWNER: Dawson drafted all five; Sarat to review 1-4. Verdicts to confirm
+with the team. -->
+
+1. **A simple benchmark is difficult to beat consistently.** *Supported.*
+   Several models had lower RMSE than the four-quarter average, including
+   fixed gap at all three horizons and gap AR and both combinations at
+   $h=4$ and $h=8$. None of those improvements is significant at any horizon;
+   the closest is fixed gap at $h=4$ ($p=0.051$). So no model has both lower
+   RMSE and a significant DM-HLN result at two or more horizons.
+
 2. **Allowing the typical inflation level to change improves forecasts.**
-3. **More complex models are not automatically more accurate.**
-4. **There is no universal winner.**
-5. **The selected model remained stable after 2020.**
+   *Partially supported.* Gap AR beats AR($p$) on RMSE at all three horizons
+   and the difference is significant at $h=4$ ($p=0.028$) and $h=8$
+   ($p=0.005$). The local-level model has lower RMSE than AR($p$) at $h=1$ and
+   $h=8$, but none of its differences is significant, so only one of the two
+   changing-mean models meets the criterion.
+
+3. **More complex models are not automatically more accurate.** *Supported.*
+   The Phillips curve and the VAR have higher RMSE than their simpler
+   comparisons (direct AR and AR($p$)) at every horizon, and the estimated gap
+   AR is worse than the fixed-gap model at every horizon. Inverse-RMSE weights
+   beat equal weights by only 0.004 at $h=4$ and $h=8$ and lose slightly at
+   $h=1$. None of these differences is significant, so the more complex
+   models show no consistent advantage.
+
+4. **There is no universal winner.** *Not supported.* Fixed gap has the
+   lowest RMSE at $h=1$, $h=4$, and $h=8$, so the leading model does not
+   change across horizons. Its lead at $h=1$ is small, though (3.00 vs. 3.03
+   for the local level), and it depends on 2008Q4.
+
+5. **The selected model remained stable after 2020.** *Partially supported
+   (to confirm with the team).* No post-2020 error left the monitoring limits,
+   and errors have been centered near zero since 2023, so there is no lasting
+   break or rise in variability (@fig-monitoring-chart). But the model
+   underpredicted inflation in 5 of 6 quarters from 2021Q1 to 2022Q2, a
+   temporary run of persistent bias that the wide limits did not flag.
 
 ## Sources
 
