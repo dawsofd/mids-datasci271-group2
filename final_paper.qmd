@@ -308,6 +308,12 @@ knitr::kable(dm_hln_tables$Table6_Comb_vs_Best, booktabs = TRUE,
              caption = "DM–HLN tests: Forecast combinations versus best individual model (Fixed gap).")
 ```
 
+Across all of our models we see no statistically significant improvements
+over the 4Q benchmark. Additionally, using the DM-HLN test we are able to see
+that the Gap AR is significantly more accurate than the base AR model at
+later time horizons (h = 4, 8) and the Fixed Gap model model is more accurate
+than the combination models, but only at h=4.
+
 # Step 6: Selection of one model for post-2020 evaluation
 
 <!-- OWNER: Odysseus. -->
