@@ -173,9 +173,14 @@ limitation. -->
 
 # Step 2: Local-level state-space model
 
-<!-- OWNER: Jana. Observation and state equations, ML variance estimation,
-Kalman-filter level as the forecast. The code is `fit_local_level()` and
-`model_local_level()` in `R/03_models_jana.R`, shown above. -->
+The **local-level state-space model** (`fit_local_level()` and `model_local_level()` in `R/03_models_jana.R`) decomposes observed inflation into a time-varying underlying level $\mu_t$ plus transitory measurement noise:
+
+$$\pi_t = \mu_t + \varepsilon_t, \quad \varepsilon_t \sim \text{i.i.d. } N(0, \sigma_\varepsilon^2),
+\qquad
+\mu_t = \mu_{t-1} + \eta_t, \quad \eta_t \sim \text{i.i.d. } N(0, \sigma_\eta^2).$$
+
+At each forecast origin $T$, the disturbance variances $(\sigma_\eta^2,
+\sigma_\varepsilon^2)$ are estimated by maximum likelihood via `stats::StructTS(..., type = "level")` using only data through $T$, and the Kalman filter extracts the contemporaneous filtered level $\hat{\mu}_{T|T}$. Because the latent level follows a random walk with zero-mean innovations, the point forecast at every horizon $h \in \{1, 4, 8\}$ is simply $\hat{\pi}_{T+h|T} = \hat{\mu}_{T|T}$, allowing the typical inflation level to adapt smoothly to persistent shifts without imposing a fixed historical mean.
 
 # Step 3: Forecast combinations
 
@@ -274,11 +279,7 @@ knitr::kable(scores, digits = 3, booktabs = TRUE,
 
 # Step 5: DM-HLN forecast-comparison tests
 
-<!-- OWNER: Jana. List the pre-specified pairs (each model vs. the 4Q
-average; gap AR vs. AR(p); Phillips curve vs. direct AR; local level vs.
-AR(p); VAR vs. AR(p); each combination vs. the best individual model at that
-horizon), run separately at h = 1, 4, 8. For each: accuracy difference,
-statistic, p-value, plain-language conclusion. -->
+The Diebold–Mariano–Harvey–Leybourne–Newbold (DM–HLN) test evaluates whether two competing models have equal out-of-sample predictive accuracy by testing if the average difference in their squared forecast errors, $e^2_{1,t} - e^2_{2,t}$, is significantly different from zero. Because multi-step forecast errors overlap across horizons and moderate sample sizes can distort standard asymptotics, it uses a heteroskedasticity- and autocorrelation-consistent (Bartlett) variance estimator along with a small-sample Student's t correction. A significant p-value (p \< 0.05) indicates a genuine difference in forecast accuracy rather than sample noise, while a non-significant result means the observed RMSE gap could plausibly arise by chance.
 
 ```{r}
 #| label: code-dm-hln-jana
@@ -291,21 +292,27 @@ statistic, p-value, plain-language conclusion. -->
 tables <- compute_all_dm_hln_tables(results)
 
 # Display Table 1
-#knitr::kable(tables$Table1_Benchmark, booktabs = TRUE,
-#             caption = "DM–HLN tests against the 4Q average benchmark.")
+knitr::kable(dm_hln_tables$Table1_Benchmark, booktabs = TRUE,
+             caption = "DM–HLN tests against the 4Q average benchmark.")
 
 # Display Tables 2 through 6
-knitr::kable(tables$Table2_Gap_vs_AR, booktabs = TRUE,
+knitr::kable(dm_hln_tables$Table2_Gap_vs_AR, booktabs = TRUE,
              caption = "DM–HLN tests: Gap AR versus AR(p).")
-knitr::kable(tables$Table3_PC_vs_Direct, booktabs = TRUE,
+knitr::kable(dm_hln_tables$Table3_PC_vs_Direct, booktabs = TRUE,
              caption = "DM–HLN tests: Phillips curve versus Direct AR.")
-knitr::kable(tables$Table4_LL_vs_AR, booktabs = TRUE,
+knitr::kable(dm_hln_tables$Table4_LL_vs_AR, booktabs = TRUE,
              caption = "DM–HLN tests: Local-level model versus AR(p).")
-knitr::kable(tables$Table5_VAR_vs_AR, booktabs = TRUE,
+knitr::kable(dm_hln_tables$Table5_VAR_vs_AR, booktabs = TRUE,
              caption = "DM–HLN tests: VAR versus AR(p).")
-# knitr::kable(tables$Table6_Comb_vs_Best, booktabs = TRUE,
-#              caption = "DM–HLN tests: Forecast combinations versus best individual model (Fixed gap).")
+knitr::kable(dm_hln_tables$Table6_Comb_vs_Best, booktabs = TRUE,
+             caption = "DM–HLN tests: Forecast combinations versus best individual model (Fixed gap).")
 ```
+
+Across all of our models we see no statistically significant improvements
+over the 4Q benchmark. Additionally, using the DM-HLN test we are able to see
+that the Gap AR is significantly more accurate than the base AR model at
+later time horizons (h = 4, 8) and the Fixed Gap model model is more accurate
+than the combination models, but only at h=4.
 
 # Step 6: Selection of one model for post-2020 evaluation
 
