@@ -396,6 +396,30 @@ knitr::kable(
   caption = "Monitoring limits from one-step fitted errors, 1960Q2-2019Q4 (percentage points).")
 ```
 
+The control limits treat the reference errors as roughly independent. We
+check that assumption with the ACF of the 1960Q2-2019Q4 one-step errors.
+
+```{r}
+#| label: reference-acf
+#| fig-width: 7
+#| fig-height: 2.6
+#| fig-cap: "ACF of the fixed-gap one-step fitted errors, 1960Q2-2019Q4. Dashed lines are approximate 95% bounds."
+ref_lb <- Box.test(pre$error, lag = 8, type = "Ljung-Box", fitdf = 0)
+pre |>
+  as_tsibble(index = qtr) |>
+  ACF(error, lag_max = 12) |>
+  autoplot() +
+  labs(x = "Lag (quarters)", y = "ACF")
+```
+
+The reference errors are not white noise: the Ljung-Box statistic through
+lag 8 is `r sprintf("%.1f", ref_lb$statistic)`
+($p$ = `r format.pval(ref_lb$p.value, digits = 2, eps = 0.001)`). Because
+the model's persistence is fixed rather than estimated, some dynamics are left
+in the errors. As in the Week 13 case study, we therefore read the monitoring
+limits in this section as approximate warning thresholds rather than exact
+false-alarm rates.
+
 ```{r}
 #| label: tbl-monitoring-accuracy
 acc <- function(e) c(n = length(e), RMSE = sqrt(mean(e^2)),
