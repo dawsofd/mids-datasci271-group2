@@ -289,7 +289,7 @@ The Diebold–Mariano–Harvey–Leybourne–Newbold (DM–HLN) test evaluates w
 ```{r}
 #| label: dm-hln-tests
 #| results: asis
-tables <- compute_all_dm_hln_tables(results)
+dm_hln_tables <- compute_all_dm_hln_tables(results)
 
 # Display Table 1
 knitr::kable(dm_hln_tables$Table1_Benchmark, booktabs = TRUE,
@@ -311,7 +311,7 @@ knitr::kable(dm_hln_tables$Table6_Comb_vs_Best, booktabs = TRUE,
 Across all of our models we see no statistically significant improvements
 over the 4Q benchmark. Additionally, using the DM-HLN test we are able to see
 that the Gap AR is significantly more accurate than the base AR model at
-later time horizons (h = 4, 8) and the Fixed Gap model model is more accurate
+later time horizons (h = 4, 8) and the Fixed Gap model is more accurate
 than the combination models, but only at h=4.
 
 # Step 6: Selection of one model for post-2020 evaluation
@@ -476,7 +476,7 @@ monitoring chart, errors outside limits, bias or variability patterns). -->
 ```{r}
 #| label: claim-tests
 # Claim 1: every model against the benchmark, summarized by model
-claim1 <- tables$Table1_Benchmark |>
+claim1 <- dm_hln_tables$Table1_Benchmark |>
   group_by(Comparison) |>
   summarise(lower_RMSE_horizons = sum(`RMSE diff` < 0),
             significant_and_lower = sum(`RMSE diff` < 0 & `p-value` < 0.05),
