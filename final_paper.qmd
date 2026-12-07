@@ -162,14 +162,99 @@ deviation was about 1.2-1.4 percentage points in calm periods and 2.6-3.1 in
 
 # Step 1: Constant-coefficient VAR
 
-<!-- OWNER: Sarat. Three-variable system in levels, BIC lag rule, constant
-coefficients re-estimated as the window expands; stationarity as a
-limitation. -->
+<!-- OWNER: Sarat. -->
+
+We model the three-variable macroeconomic system $y_t = (\text{infl}_t, \text{unrate}_t, \text{tbill}_t)$ in levels using a constant-coefficient vector autoregression ($\text{VAR}(p)$) to generate multi-step inflation forecasts. Within each training window, we evaluate candidate lag orders $p \in \{1, 2, 3, 4\}$ via ordinary least squares over a common effective sample ($t = 5, \dots, n$) and select the optimal lag length $p_{\text{opt}}$ by minimizing the multivariate BIC. We then re-estimate the selected $\text{VAR}(p_{\text{opt}})$ specification across all available observations for that lag order to obtain a fixed coefficient matrix $\hat{B}$, and iterate the estimated system forward recursively through $h = 8$ steps to produce point forecasts for inflation at horizons $h \in \{1, 4, 8\}$.
 
 ```{r}
 #| label: code-var-chandra
 #| file: R/05_models_chandra.R
 ```
+
+```{r}
+#| label: var-diagnostics
+init_train <- q |> filter(qtr <= yearquarter("1999 Q4"))
+vfit <- fit_var(init_train)
+p_opt <- vfit$p
+E <- vfit$resid
+T_eff <- nrow(E)
+K <- ncol(E)
+
+# 1. Stability check: companion-matrix eigenvalues (modulus < 1 for stationarity)
+A_lags <- t(vfit$B[-1, , drop = FALSE])
+comp_mat <- rbind(
+  A_lags,
+  cbind(diag(K * (p_opt - 1)), matrix(0, nrow = K * (p_opt - 1), ncol = K))
+)
+var_roots <- Mod(eigen(comp_mat, only.values = TRUE)$values)
+
+# 2. Multivariate ARCH-LM test (q = 4 lags on vech(u_t u_t'))
+q_arch <- 4
+vech_idx <- which(lower.tri(matrix(0, K, K), diag = TRUE))
+m_vech <- length(vech_idx)
+V_mat <- t(apply(E, 1, function(u) tcrossprod(u)[vech_idx]))
+
+Y_arch <- V_mat[(q_arch + 1):T_eff, , drop = FALSE]
+T_arch <- nrow(Y_arch)
+X_arch <- matrix(1, nrow = T_arch, ncol = 1 + m_vech * q_arch)
+for (j in seq_len(q_arch)) {
+  cols <- (2 + m_vech * (j - 1)):(1 + m_vech * j)
+  X_arch[, cols] <- V_mat[(q_arch + 1 - j):(T_eff - j), , drop = FALSE]
+}
+B_arch <- qr.solve(X_arch, Y_arch)
+E_arch <- Y_arch - X_arch %*% B_arch
+Sigma_0 <- crossprod(scale(Y_arch, scale = FALSE)) / T_arch
+Sigma_1 <- crossprod(E_arch) / T_arch
+arch_stat <- T_arch * (m_vech - sum(diag(solve(Sigma_0, Sigma_1))))
+arch_df <- q_arch * m_vech^2
+arch_pval <- pchisq(arch_stat, df = arch_df, lower.tail = FALSE)
+
+# 3. Multivariate Jarque-Bera test (Cholesky-orthogonalized residuals)
+E_c <- scale(E, scale = FALSE)
+Sigma_u <- crossprod(E_c) / T_eff
+P_chol <- t(chol(Sigma_u))
+W <- t(solve(P_chol, t(E_c)))
+
+b1 <- colMeans(W^3)
+b2 <- colMeans(W^4)
+jb_skew <- (T_eff / 6) * sum(b1^2)
+jb_kurt <- (T_eff / 24) * sum((b2 - 3)^2)
+jb_stat <- jb_skew + jb_kurt
+jb_pval <- pchisq(jb_stat, df = 2 * K, lower.tail = FALSE)
+skew_pval <- pchisq(jb_skew, df = K, lower.tail = FALSE)
+kurt_pval <- pchisq(jb_kurt, df = K, lower.tail = FALSE)
+
+diag_tbl <- tibble::tibble(
+  Diagnostic = c(
+    sprintf("Selected lag order (common-sample BIC, p = %d) max companion root", p_opt),
+    sprintf("Multivariate ARCH-LM test (%d lags, df = %d)", q_arch, arch_df),
+    sprintf("Multivariate Jarque-Bera test (joint, df = %d)", 2 * K),
+    sprintf("Multivariate skewness (df = %d)", K),
+    sprintf("Multivariate kurtosis (df = %d)", K)
+  ),
+  Statistic = c(
+    sprintf("%.3f", max(var_roots)),
+    sprintf("%.2f", arch_stat),
+    sprintf("%.2f", jb_stat),
+    sprintf("%.2f", jb_skew),
+    sprintf("%.2f", jb_kurt)
+  ),
+  `p-value` = c(
+    "—",
+    format.pval(arch_pval, digits = 3, eps = 0.001),
+    format.pval(jb_pval, digits = 3, eps = 0.001),
+    format.pval(skew_pval, digits = 3, eps = 0.001),
+    format.pval(kurt_pval, digits = 3, eps = 0.001)
+  )
+)
+
+knitr::kable(
+  diag_tbl, booktabs = TRUE,
+  caption = "Initial-sample (1960Q1–1999Q4) VAR-in-levels stability and residual diagnostics."
+)
+```
+
+Evaluating the initial-sample specification (1960Q1–1999Q4) confirms with formal test evidence why a constant-coefficient VAR in levels is a limitation. The companion matrix has a maximum eigenvalue modulus of `r sprintf("%.3f", max(var_roots))`—borderline non-stationary and consistent with the unit-root and structural-break evidence from Stage 2. In addition, the residual diagnostics strongly reject constant error variance (multivariate ARCH-LM $p$ `r if (arch_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", arch_pval))`) and Gaussianity (multivariate Jarque–Bera $p$ `r if (jb_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", jb_pval))`). Rather than relying solely on theoretical $I(1)$ arguments, these diagnostics provide direct empirical evidence that a fixed-parameter, homoskedastic VAR in levels is misspecified across volatility regimes and shifting inflation means, which is reflected out of sample where the VAR posts higher RMSE than univariate $\text{AR}(p)$ at every horizon (though none of the differences is statistically significant under DM–HLN).
 
 # Step 2: Local-level state-space model
 
@@ -414,7 +499,7 @@ pre |>
 
 The reference errors are not white noise: the Ljung-Box statistic through
 lag 8 is `r sprintf("%.1f", ref_lb$statistic)`
-($p$ = `r format.pval(ref_lb$p.value, digits = 2, eps = 0.001)`). Because
+($p$ `r if (ref_lb$p.value < 0.001) "< 0.001" else paste("=", sprintf("%.3f", ref_lb$p.value))`). Because
 the model's persistence is fixed rather than estimated, some dynamics are left
 in the errors. As in the Week 13 case study, we therefore read the monitoring
 limits in this section as approximate warning thresholds rather than exact
