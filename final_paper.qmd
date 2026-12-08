@@ -248,7 +248,19 @@ knitr::kable(
 )
 ```
 
-Evaluating the initial-sample specification (1960Q1–1999Q4) confirms with formal test evidence why a constant-coefficient VAR in levels is a limitation. The companion matrix has a maximum eigenvalue modulus of `r sprintf("%.3f", max(var_roots))`—borderline non-stationary and consistent with the unit-root and structural-break evidence from Stage 2. In addition, the residual diagnostics strongly reject constant error variance (multivariate ARCH-LM $p$ `r if (arch_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", arch_pval))`) and Gaussianity (multivariate Jarque–Bera $p$ `r if (jb_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", jb_pval))`). Rather than relying solely on theoretical $I(1)$ arguments, these diagnostics provide direct empirical evidence that a fixed-parameter, homoskedastic VAR in levels is misspecified across volatility regimes and shifting inflation means, which is reflected out of sample where the VAR posts higher RMSE than univariate $\text{AR}(p)$ at every horizon (though none of the differences is statistically significant under DM–HLN).
+In the initial sample (1960Q1–1999Q4), the largest companion eigenvalue
+modulus was `r sprintf("%.3f", max(var_roots))`. The fitted VAR is stable
+because this value is below one, and its persistence means that forecasts
+can converge slowly toward the model's fixed long-run mean. The inflation
+mean breaks documented in Stage 2 make a single long-run mean harder to
+justify across the full sample.
+
+The multivariate ARCH–LM test finds evidence of time-varying conditional
+variance ($p$ `r if (arch_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", arch_pval))`),
+and the multivariate Jarque–Bera test rejects normality ($p$ `r if (jb_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", jb_pval))`).
+The VAR had higher out-of-sample RMSE than the univariate $\text{AR}(p)$
+at each horizon. The DM–HLN tests found no statistically significant
+difference.
 
 # Step 2: Local-level state-space model
 
