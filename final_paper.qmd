@@ -27,8 +27,6 @@ library(slider)
 
 # Stages 1 and 2 recap
 
-<!-- OWNER: Dawson (drafted from Stages 1 and 2). -->
-
 ## Data
 
 We use three monthly FRED series from the instructor-provided course files:
@@ -153,16 +151,12 @@ deviation was about 1.2-1.4 percentage points in calm periods and 2.6-3.1 in
 
 ## Corrections to the Stage 1 plan
 
-<!-- OWNER: TBD. Proposed entries; confirm or edit. -->
-
 | Original decision | Corrected decision | Reason | Made without using post-2020 outcomes? |
 |---|---|---|---|
 | Each member's own FRED download | Instructor-provided course CSVs | One common data vintage for the group | Yes |
 | ADF lag length chosen by BIC across different sample sizes | BIC comparison on a common sample | BIC is only comparable on the same observations | Yes |
 
 # Step 1: Constant-coefficient VAR
-
-<!-- OWNER: Sarat. -->
 
 We model the three-variable macroeconomic system $y_t = (\text{infl}_t, \text{unrate}_t, \text{tbill}_t)$ in levels using a constant-coefficient vector autoregression ($\text{VAR}(p)$) to generate multi-step inflation forecasts. Within each training window, we evaluate candidate lag orders $p \in \{1, 2, 3, 4\}$ via ordinary least squares over a common effective sample ($t = 5, \dots, n$) and select the optimal lag length $p_{\text{opt}}$ by minimizing the multivariate BIC. We then re-estimate the selected $\text{VAR}(p_{\text{opt}})$ specification across all available observations for that lag order to obtain a fixed coefficient matrix $\hat{B}$, and iterate the estimated system forward recursively through $h = 8$ steps to produce point forecasts for inflation at horizons $h \in \{1, 4, 8\}$.
 
@@ -254,7 +248,19 @@ knitr::kable(
 )
 ```
 
-Evaluating the initial-sample specification (1960Q1–1999Q4) confirms with formal test evidence why a constant-coefficient VAR in levels is a limitation. The companion matrix has a maximum eigenvalue modulus of `r sprintf("%.3f", max(var_roots))`—borderline non-stationary and consistent with the unit-root and structural-break evidence from Stage 2. In addition, the residual diagnostics strongly reject constant error variance (multivariate ARCH-LM $p$ `r if (arch_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", arch_pval))`) and Gaussianity (multivariate Jarque–Bera $p$ `r if (jb_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", jb_pval))`). Rather than relying solely on theoretical $I(1)$ arguments, these diagnostics provide direct empirical evidence that a fixed-parameter, homoskedastic VAR in levels is misspecified across volatility regimes and shifting inflation means, which is reflected out of sample where the VAR posts higher RMSE than univariate $\text{AR}(p)$ at every horizon (though none of the differences is statistically significant under DM–HLN).
+In the initial sample (1960Q1–1999Q4), the largest companion eigenvalue
+modulus was `r sprintf("%.3f", max(var_roots))`. The fitted VAR is stable
+because this value is below one, and its persistence means that forecasts
+can converge slowly toward the model's fixed long-run mean. The inflation
+mean breaks documented in Stage 2 make a single long-run mean harder to
+justify across the full sample.
+
+The multivariate ARCH–LM test finds evidence of time-varying conditional
+variance ($p$ `r if (arch_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", arch_pval))`),
+and the multivariate Jarque–Bera test rejects normality ($p$ `r if (jb_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", jb_pval))`).
+The VAR had higher out-of-sample RMSE than the univariate $\text{AR}(p)$
+at each horizon. The DM–HLN tests found no statistically significant
+difference.
 
 # Step 2: Local-level state-space model
 
@@ -268,8 +274,6 @@ At each forecast origin $T$, the disturbance variances $(\sigma_\eta^2,
 \sigma_\varepsilon^2)$ are estimated by maximum likelihood via `stats::StructTS(..., type = "level")` using only data through $T$, and the Kalman filter extracts the contemporaneous filtered level $\hat{\mu}_{T|T}$. Because the latent level follows a random walk with zero-mean innovations, the point forecast at every horizon $h \in \{1, 4, 8\}$ is simply $\hat{\pi}_{T+h|T} = \hat{\mu}_{T|T}$, allowing the typical inflation level to adapt smoothly to persistent shifts without imposing a fixed historical mean.
 
 # Step 3: Forecast combinations
-
-<!-- OWNER: Odysseus. -->
 
 We combine the AR($p$), direct AR, gap AR, fixed gap, Phillips curve, VAR and
 local-level forecasts. The two benchmarks are evaluated separately. The
@@ -320,8 +324,6 @@ results |>
 
 # Step 4: Evaluation of all methods
 
-<!-- OWNER: Odysseus. -->
-
 ```{r}
 #| label: code-evaluation-odysseus
 #| file: R/04_evaluation_odysseus.R
@@ -340,20 +342,26 @@ knitr::kable(main_tbl, digits = 3, booktabs = TRUE,
   caption = "Relative RMSE against the four-quarter average, targets through 2019Q4.")
 ```
 
-Fixed gap had the lowest RMSE at all three horizons. At one quarter, the
-improvement over the four-quarter average was about 1.2%, and their MAEs
-were nearly identical. The local-level model also edged the benchmark on
-one-quarter RMSE and had the lowest MAE. At four and eight quarters, fixed
-gap improved on the benchmark in both RMSE and MAE. Gap AR and both
-combinations also beat the benchmark on RMSE at those horizons. The
-local-level forecast edged it at eight quarters.
+Fixed gap had the lowest RMSE at all three horizons. At one quarter, its
+RMSE was about 1.2% below the four-quarter average, while both models had an
+MAE of 1.873 percentage points. Much of the RMSE advantage came from 2008Q4,
+when fixed gap overpredicted by 16.82 percentage points and the benchmark
+overpredicted by 18.74. Without that quarter, the benchmark has the lowest
+one-quarter RMSE. The local-level model had the lowest one-quarter MAE in the
+full sample.
 
-The two combinations performed similarly. Inverse-RMSE weighting reduced
-RMSE by less than 0.005 percentage points relative to equal weighting at
-four and eight quarters, with a slightly higher error at one quarter. The
-combinations had negative mean errors, so they tended to overpredict,
-especially at eight quarters. The full comparison, including MAE and mean
-error, is below.
+At four and eight quarters, fixed gap had lower RMSE and MAE than the
+benchmark. Gap AR and both combinations also had lower RMSE at these
+horizons, and local level edged the benchmark at eight quarters. The two
+combinations performed similarly. The inverse-RMSE weights reduced RMSE by
+less than 0.005 percentage points at four and eight quarters and raised it
+slightly at one quarter.
+
+At eight quarters, AR($p$), direct AR, the Phillips curve, and the VAR had
+mean errors between $-1.55$ and $-1.16$ percentage points, indicating
+overprediction on average. Both combinations also overpredicted, by about
+0.9 percentage points. The four-quarter average and local-level model had
+mean errors near zero at that horizon.
 
 ```{r}
 #| label: tbl-full-results
@@ -408,8 +416,6 @@ knitr::kable(dm_hln_tables$Table6_Comb_vs_Best, booktabs = TRUE,
 
 # Step 6: Selection of one model for post-2020 evaluation
 
-<!-- OWNER: Odysseus. -->
-
 $$
 Score_j=\frac{rRMSE_{j,1}+rRMSE_{j,4}+rRMSE_{j,8}}{3}
 $$
@@ -429,9 +435,47 @@ relative RMSE through 2019Q4 was 0.944, compared with 0.978 for the next
 model, gap AR. The difference exceeds 0.01, so the simplicity rule does not
 change the selection.
 
-# Step 7: Monitoring
+## Sensitivity to the evaluation period
 
-<!-- OWNER: Dawson. -->
+We kept the original forecasts and recalculated each model's score by
+restricting the target quarters. Relative RMSE uses the four-quarter-average
+benchmark within each subsample and horizon.
+
+```{r}
+#| label: tbl-selection-sensitivity
+#| echo: false
+subsample_scores <- bind_rows(
+  "Omit 2008Q4" = filter(results, target != yearquarter("2008 Q4")),
+  "2000–2007" = filter(results, target < yearquarter("2008 Q1")),
+  "2009–2019" = filter(results, target >= yearquarter("2009 Q1")),
+  .id = "sample"
+) |>
+  group_by(sample, h, model) |>
+  summarise(rmse = sqrt(mean(error^2)), .groups = "drop_last") |>
+  mutate(relative_rmse = rmse / rmse[model == "4Q average"]) |>
+  group_by(sample, model) |>
+  summarise(score = mean(relative_rmse), .groups = "drop")
+
+subsample_summary <- subsample_scores |>
+  group_by(sample) |>
+  summarise(leader = model[which.min(score)],
+            lowest_score = min(score),
+            fixed_gap = score[model == "Fixed gap"],
+            .groups = "drop") |>
+  arrange(match(sample, c("Omit 2008Q4", "2000–2007", "2009–2019")))
+
+knitr::kable(subsample_summary, digits = 3, booktabs = TRUE,
+             col.names = c("Target sample", "Lowest-score model", "Score",
+                           "Fixed gap score"),
+             caption = "Average relative RMSE across horizons by target sample.")
+```
+
+Fixed gap had the lowest average relative RMSE when 2008Q4 was omitted and
+over 2009–2019. In 2000–2007, gap AR had the lowest raw score (0.996), with the
+four-quarter average (1.000) and fixed gap (1.003) within the 0.01 simplicity
+threshold. The monitoring choice uses the full assigned sample.
+
+# Step 7: Monitoring
 
 The selected model is the fixed-persistence gap forecast. Its settings were
 fixed before any post-2020 data were used: the local mean
@@ -675,11 +719,6 @@ returned to zero in 2024, so the warning did not recur.
 
 # Step 8: Conclusions
 
-<!-- OWNERS: Sarat (Claims 1-4), Dawson (Claim 5). For each claim report
-supported / partially supported / not supported / inconclusive, citing
-models, horizons, RMSE differences, and DM-HLN results (Claim 5: the
-monitoring chart, errors outside limits, bias or variability patterns). -->
-
 ```{r}
 #| label: claim-tests
 # Claim 1: every model against the benchmark, summarized by model
@@ -703,9 +742,6 @@ claim3 <- bind_rows(lapply(c(1L, 4L, 8L), function(hh) bind_rows(
 knitr::kable(claim3, booktabs = TRUE,
   caption = "Claim 3: additional DM-HLN tests (more complex model listed first).")
 ```
-
-<!-- OWNER: Dawson drafted all five; Sarat to review 1-4. Verdicts to confirm
-with the team. -->
 
 1. **A simple benchmark is difficult to beat consistently.** *Supported.*
    Several models had lower RMSE than the four-quarter average, including
