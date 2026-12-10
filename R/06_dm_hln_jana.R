@@ -50,24 +50,12 @@ run_dm_hln <- function(data, m1, m2, h) {
   rmse2 <- sqrt(mean(matched$error2^2))
   diff_rmse <- rmse1 - rmse2
 
-  more_accurate <- if (rmse1 < rmse2) m1 else m2
-  decision <- if (test$p.value < 0.05) "Reject H0 (Significant)" else "Do not reject H0"
-  conclusion <- if (test$p.value < 0.05) {
-    paste0(more_accurate, " significantly more accurate")
-  } else {
-    paste0("No significant difference (", more_accurate, " lower RMSE)")
-  }
-
   tibble(
     Comparison = paste(m1, "vs", m2),
     h = as.integer(h),
-    `RMSE(1)` = round(rmse1, 3),
-    `RMSE(2)` = round(rmse2, 3),
     `RMSE diff` = round(diff_rmse, 3),
     `DM-HLN stat` = round(unname(test$statistic), 3),
-    `p-value` = round(test$p.value, 4),
-    Decision = decision,
-    Conclusion = conclusion
+    `p-value` = round(test$p.value, 4)
   )
 }
 
