@@ -255,6 +255,7 @@ can converge slowly toward the model's fixed long-run mean. The inflation
 mean breaks documented in Stage 2 make a single long-run mean harder to
 justify across the full sample.
 
+The multivariate ARCH–LM and Jarque–Bera tests follow Lütkepohl (2005).
 The multivariate ARCH–LM test finds evidence of time-varying conditional
 variance ($p$ `r if (arch_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", arch_pval))`),
 and the multivariate Jarque–Bera test rejects normality ($p$ `r if (jb_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", jb_pval))`).
@@ -372,7 +373,7 @@ knitr::kable(scores, digits = 3, booktabs = TRUE,
 
 # Step 5: DM-HLN forecast-comparison tests
 
-The Diebold–Mariano–Harvey–Leybourne–Newbold (DM–HLN) test evaluates whether two competing models have equal out-of-sample predictive accuracy by testing if the average difference in their squared forecast errors, $e^2_{1,t} - e^2_{2,t}$, is significantly different from zero. Because multi-step forecast errors overlap across horizons and moderate sample sizes can distort standard asymptotics, it uses a heteroskedasticity- and autocorrelation-consistent (Bartlett) variance estimator along with a small-sample Student's t correction. A significant p-value (p \< 0.05) indicates a genuine difference in forecast accuracy rather than sample noise, while a non-significant result means the observed RMSE gap could plausibly arise by chance.
+The Diebold–Mariano–Harvey–Leybourne–Newbold (DM–HLN) test (Diebold and Mariano, 1995; Harvey, Leybourne and Newbold, 1997) evaluates whether two competing models have equal out-of-sample predictive accuracy by testing if the average difference in their squared forecast errors, $e^2_{1,t} - e^2_{2,t}$, is significantly different from zero. Because multi-step forecast errors overlap across horizons and moderate sample sizes can distort standard asymptotics, it uses a heteroskedasticity- and autocorrelation-consistent (Bartlett) variance estimator along with a small-sample Student's t correction. A significant p-value (p \< 0.05) indicates a genuine difference in forecast accuracy rather than sample noise, while a non-significant result means the observed RMSE gap could plausibly arise by chance.
 
 ```{r}
 #| label: code-dm-hln-jana
@@ -629,7 +630,8 @@ same-sign errors.
 
 The Shewhart chart above flags a single unusually large error. It is not
 designed to detect a run of moderate errors on the same side. CUSUM and EWMA
-carry information forward from earlier errors, so they can reveal sustained
+(NIST/SEMATECH, n.d.; Week 13 case study) carry information forward from
+earlier errors, so they can reveal sustained
 bias even when no individual error crosses the Shewhart limits. Both use the
 same fixed pre-2020 reference mean $\mu_0$ (CL) and standard deviation $s_0$.
 
@@ -725,11 +727,15 @@ claim1 <- dm_hln_tables$Table1_Benchmark |>
   group_by(Comparison) |>
   summarise(lower_RMSE_horizons = sum(`RMSE diff` < 0),
             significant_and_lower = sum(`RMSE diff` < 0 & `p-value` < 0.05),
-            min_p = min(`p-value`), .groups = "drop") |>
-  arrange(min_p)
+            min_p = if (any(`RMSE diff` < 0)) min(`p-value`[`RMSE diff` < 0])
+                    else NA_real_,
+            .groups = "drop") |>
+  arrange(desc(lower_RMSE_horizons), min_p) |>
+  mutate(min_p = ifelse(is.na(min_p), "n/a", sprintf("%.3f", min_p)))
 knitr::kable(claim1, digits = 3, booktabs = TRUE,
   col.names = c("Comparison", "Horizons with lower RMSE",
-                "Lower and significant", "Smallest p-value"),
+                "Lower and significant",
+                "Smallest p-value (lower-RMSE horizons)"),
   caption = "Claim 1: DM-HLN tests of every model against the four-quarter average.")
 
 # Claim 3 pairs not covered in Step 5
@@ -777,6 +783,23 @@ knitr::kable(claim3, booktabs = TRUE,
    next quarter and does not recur, which matches the guide's "isolated
    warning but no continuing pattern."
 
+## Summary
+
+Simple forecasts are hard to beat. The fixed-persistence gap model had the
+lowest RMSE at every horizon and was selected for monitoring, but no model
+improved on the four-quarter average by a statistically significant margin,
+and fixed gap's one-quarter edge depends on 2008Q4. The clearest evidence is
+that letting the inflation level drift helps at longer horizons: gap AR
+significantly beats AR($p$) at four and eight quarters. Added complexity did
+not help. Unemployment, a VAR in levels, estimated gap persistence, and
+estimated combination weights never produced a significant gain, and the VAR
+diagnostics point to misspecification. After 2020, the selected model stayed
+inside its Shewhart limits and has been accurate since 2023, but it
+underpredicted the 2021-2022 surge for about six quarters, which CUSUM and
+EWMA flag as a single warning in 2022Q2. The slow-moving local mean that
+helps in calm periods is the same feature that makes the model lag a sudden
+shift in inflation.
+
 ## Sources
 
 - Faust, J., and Wright, J. H. (2013). "Forecasting Inflation." In
@@ -790,6 +813,17 @@ knitr::kable(claim3, booktabs = TRUE,
   [stationarity](https://otexts.com/fpp3/stationarity.html),
   [time-series cross-validation](https://otexts.com/fpp3/toolbox.html#time-series-cross-validation),
   and [evaluating point forecast accuracy](https://otexts.com/fpp3/toolbox.html#sec-accuracy).
+- Diebold, F. X., and Mariano, R. S. (1995). "Comparing Predictive Accuracy."
+  *Journal of Business & Economic Statistics*, 13(3), 253-263.
+- Harvey, D., Leybourne, S., and Newbold, P. (1997). "Testing the Equality of
+  Prediction Mean Squared Errors." *International Journal of Forecasting*,
+  13(2), 281-291.
+- Lütkepohl, H. (2005). *New Introduction to Multiple Time Series Analysis*.
+  Springer.
+- NIST/SEMATECH. *e-Handbook of Statistical Methods*, sections on CUSUM and
+  EWMA control charts.
+  [Link](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc32.htm).
+- DATASCI 271, Week 13 case study (Shewhart, CUSUM, and EWMA monitoring).
 - R `urca` documentation for
   [ADF](https://search.r-project.org/CRAN/refmans/urca/html/ur.df.html) and
   [KPSS](https://search.r-project.org/CRAN/refmans/urca/html/ur.kpss.html).
