@@ -443,7 +443,6 @@ benchmark within each subsample and horizon.
 
 ```{r}
 #| label: tbl-selection-sensitivity
-#| echo: false
 subsample_scores <- bind_rows(
   "Omit 2008Q4" = filter(results, target != yearquarter("2008 Q4")),
   "2000–2007" = filter(results, target < yearquarter("2008 Q1")),
