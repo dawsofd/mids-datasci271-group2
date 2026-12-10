@@ -12,7 +12,7 @@ format:
     number-sections: false
     toc: false
 execute:
-  echo: true
+  echo: false
   warning: false
   message: false
 ---
@@ -611,9 +611,10 @@ The limits are wide, `r sprintf("%.2f", LCL)` to `r sprintf("%.2f", UCL)`
 percentage points, because the historical errors include the 1970s and
 2008Q4. `r if (sum(post$outside) == 0) "No post-2020 error falls outside them" else paste(sum(post$outside), "post-2020 errors fall outside them")`;
 the largest is `r sprintf("%.2f", largest$error)` in `r format(largest$qtr)`.
-Post-2020 one-step RMSE (`r sprintf("%.2f", mon_acc[2, "RMSE"])`) is lower
-than over 2000-2019 (`r sprintf("%.2f", mon_acc[1, "RMSE"])`), so overall
-variability did not increase.
+One-step RMSE over 2020Q1-2026Q2 (`r sprintf("%.2f", mon_acc[2, "RMSE"])`)
+is lower than over the 2000Q1-2019Q4 historical comparison
+(`r sprintf("%.2f", mon_acc[1, "RMSE"])`), so overall error variability did
+not increase.
 
 The errors are not patternless, however. During the 2021-2022 surge,
 `r sum(surge$error > 0)` of `r nrow(surge)` errors from 2021Q1 to 2022Q2 were
@@ -718,6 +719,13 @@ consistently positive. Both signals clear the next quarter, after inflation
 falls in 2022Q3. The EWMA has stayed near CL since 2024 and the upper CUSUM
 returned to zero in 2024, so the warning did not recur.
 
+**Monitoring decision.** Because the only warning cleared after one quarter
+and no further signal has appeared through 2026Q2, we would keep using the
+fixed-gap model with its pre-2020 settings and continue monitoring each new
+quarter with the Shewhart, CUSUM, and EWMA charts. A renewed run of
+same-sign errors that triggers CUSUM or EWMA again would be the point to
+revisit the model.
+
 # Step 8: Conclusions
 
 ```{r}
@@ -776,12 +784,14 @@ knitr::kable(claim3, booktabs = TRUE,
    for the local level), and it depends on 2008Q4.
 
 5. **The selected model remained stable after 2020.** *Partially
-   supported.* No post-2020 error leaves the Shewhart limits, and post-2020
-   RMSE is below the 2000-2019 level (@fig-monitoring-chart). But the model
+   supported.* No post-2020 error leaves the Shewhart limits, and one-step
+   RMSE over 2020Q1-2026Q2 is below its 2000Q1-2019Q4 level
+   (@fig-monitoring-chart). But the model
    underpredicted in 5 of 6 quarters from 2021Q1 to 2022Q2, and both CUSUM and
    EWMA give one warning in 2022Q2 (@fig-cusum-ewma). The warning clears the
    next quarter and does not recur, which matches the guide's "isolated
-   warning but no continuing pattern."
+   warning but no continuing pattern." We would keep using fixed gap and
+   continue monitoring.
 
 ## Summary
 
