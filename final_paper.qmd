@@ -38,7 +38,77 @@ where $P_t$ is end-of-quarter CPI. If CPI rises from 100 to 101, $\pi_t=400\log(
 
 ```{r}
 #| label: code-data
-#| file: R/01_data.R
+# ---- R/01_data.R (inlined so this .qmd runs on its own) ----
+# 01_data.R
+# Builds the shared quarterly dataset used by every Stage 2 model.
+#
+# Rules (project guide Stage 1 Step 3, plus Stage 1 decisions):
+#   - Raw data: course repo CSVs in data/, unchanged (FRED monthly).
+#   - Monthly to quarterly: keep the quarter-end month (Mar, Jun, Sep, Dec).
+#   - A quarter is dropped only if its quarter-end value is missing.
+#     A missing non-end month (October 2025) does not affect any quarter.
+#   - No interpolation or infill.
+#   - Inflation: pi_t = 400 * log(P_t / P_{t-1}), P_t = end-of-quarter CPI.
+#   - December 1959 CPI is the base for 1960Q1 inflation; 1959Q4 is then dropped.
+#   - UNRATE and TB3MS are end-of-quarter levels in percent.
+
+library(fpp3)
+library(readr)
+
+read_fred_csv <- function(code, data_dir = "data") {
+  raw <- read_csv(file.path(data_dir, paste0(code, ".csv")),
+                  col_types = cols(.default = col_character()))
+  names(raw) <- c("date", "value")
+  raw |>
+    mutate(date = as.Date(date),
+           # blank or "." -> NA
+           value = suppressWarnings(as.numeric(value)),
+           code = code)
+}
+
+load_quarterly <- function(data_dir = "data") {
+  monthly <- lapply(c("CPIAUCSL", "UNRATE", "TB3MS"), read_fred_csv, data_dir = data_dir) |>
+    bind_rows() |>
+    filter(date >= as.Date("1959-12-01"))
+
+  quarterly <- monthly |>
+    # quarter-end months only
+    filter(as.integer(format(date, "%m")) %in% c(3, 6, 9, 12)) |>
+    mutate(qtr = yearquarter(date)) |>
+    select(qtr, code, value) |>
+    pivot_wider(names_from = code, values_from = value) |>
+    rename(cpi = CPIAUCSL, unrate = UNRATE, tbill = TB3MS) |>
+    # drop incomplete quarters
+    filter(!is.na(cpi), !is.na(unrate), !is.na(tbill)) |>
+    as_tsibble(index = qtr)
+
+  # lag() uses the previous row, which is the previous quarter only if there are no gaps
+  stopifnot(!has_gaps(quarterly)$.gaps)
+
+  quarterly <- quarterly |>
+    mutate(infl = 400 * log(cpi / lag(cpi))) |>
+    # 1959Q4 was the base only
+    filter(qtr >= yearquarter("1960 Q1")) |>
+    mutate(period = case_when(
+      qtr <= yearquarter("1999 Q4") ~ "estimation",
+      qtr <= yearquarter("2019 Q4") ~ "selection",
+      TRUE ~ "evaluation")) |>
+    select(qtr, infl, unrate, tbill, cpi, period)
+
+  # sanity checks against Stage 1
+  stopifnot(
+    # 1960Q1 to 1999Q4
+    sum(quarterly$period == "estimation") == 160,
+    # 2000Q1 to 2019Q4
+    sum(quarterly$period == "selection") == 80,
+    # Dec 1959 = Mar 1960 = 29.41
+    quarterly$infl[1] == 0,
+    # 1960Q2 hand check
+    abs(quarterly$infl[2] - 400 * log(29.61 / 29.41)) < 1e-10,
+    !anyNA(quarterly$infl)
+  )
+  quarterly
+}
 ```
 
 ```{r}
@@ -88,7 +158,82 @@ Every model is re-estimated on an expanding window. At a forecast origin $T$, a 
 
 ```{r}
 #| label: code-harness
-#| file: R/02_harness.R
+# ---- R/02_harness.R (inlined so this .qmd runs on its own) ----
+# 02_harness.R
+# Evaluation harness for the expanding-window forecast experiment
+# (project guide Stage 2, Step 2).
+#
+# A model is a function of one argument:
+#   model_fn(train) -> tibble(h, forecast)
+# where `train` holds every quarter from 1960 Q1 through the forecast origin
+# (columns qtr, infl, unrate, tbill) and the result has forecasts for at
+# least h = 1, 4, 8. The model must use only `train`.
+
+HORIZONS <- c(1, 4, 8)
+
+# stop with a clear message if a model's output is malformed
+check_forecast <- function(fc, model, origin) {
+  where <- paste0("model '", model, "' at origin ", format(origin))
+  if (!all(c("h", "forecast") %in% names(fc)))
+    stop(where, ": must return columns h and forecast")
+  if (!all(HORIZONS %in% fc$h))
+    stop(where, ": must return forecasts for h = 1, 4, 8")
+  if (any(!is.finite(fc$forecast[fc$h %in% HORIZONS])))
+    stop(where, ": returned a missing or infinite forecast")
+}
+
+# run every model at every origin; return forecasts, actuals, and errors
+run_harness <- function(data, models, horizons = HORIZONS,
+                        first_origin = "1999 Q4", last_target = "2019 Q4") {
+  d <- data |> as_tibble() |> select(qtr, infl, unrate, tbill)
+  first_origin <- yearquarter(first_origin)
+  last_target  <- yearquarter(last_target)
+
+  # every origin x horizon whose target is on or before the last target
+  design <- d |>
+    filter(qtr >= first_origin, qtr < last_target) |>
+    select(origin = qtr) |>
+    tidyr::crossing(h = horizons) |>
+    mutate(target = origin + h) |>
+    filter(target <= last_target)
+
+  # at each origin, each model sees only data through that origin
+  forecasts <- lapply(unique(design$origin), function(T0) {
+    train <- d |> filter(qtr <= T0)
+    lapply(names(models), function(m) {
+      fc <- models[[m]](train)
+      check_forecast(fc, m, T0)
+      fc |> mutate(origin = T0, model = m)
+    }) |> bind_rows()
+  }) |> bind_rows()
+
+  # attach realized inflation after forecasting; error = actual - forecast
+  design |>
+    left_join(forecasts, by = c("origin", "h")) |>
+    left_join(d |> select(target = qtr, actual = infl), by = "target") |>
+    mutate(error = actual - forecast) |>
+    select(model, origin, h, target, forecast, actual, error)
+}
+
+# check 1: 80 / 77 / 73 errors per model at h = 1 / 4 / 8
+check_counts <- function(results) {
+  counts <- results |> count(model, h)
+  expected <- c(`1` = 80L, `4` = 77L, `8` = 73L)
+  stopifnot(all(counts$n == expected[as.character(counts$h)]))
+  counts
+}
+
+# check 2: a model's forecasts do not change when data after the origin
+# are scrambled, so it cannot be using future information
+check_no_lookahead <- function(data, model, cutoff = "2009 Q4") {
+  cutoff <- yearquarter(cutoff)
+  d <- data |> as_tibble() |> select(qtr, infl, unrate, tbill)
+  scrambled <- d |> mutate(across(c(infl, unrate, tbill),
+                                  \(x) if_else(qtr > cutoff, 999, x)))
+  original  <- run_harness(d,         list(m = model), last_target = format(cutoff))
+  perturbed <- run_harness(scrambled, list(m = model), last_target = format(cutoff))
+  all(original$forecast == perturbed$forecast)
+}
 ```
 
 ## Core models from Stage 2
@@ -107,17 +252,245 @@ The local mean is $\tau_t=0.95\tau_{t-1}+0.05\pi_t$. In Stage 2, the gap AR left
 
 ```{r}
 #| label: code-models-chandra
-#| file: R/03_models_chandra.R
+# ---- R/03_models_chandra.R (inlined so this .qmd runs on its own) ----
+
+# Model 1: Random Walk (without drift)
+model_rw <- function(train) {
+  stopifnot(nrow(train) > 0, all(is.finite(train$infl)))
+
+  # Extract the most recent observed inflation value (origin T)
+  last_infl <- tail(train$infl, 1)
+
+  # Return point forecasts for key horizons
+  tibble::tibble(
+    h = c(1L, 4L, 8L),
+    forecast = rep(last_infl, 3)
+  )
+}
+
+# Model 2: Four-Quarter-Average Benchmark
+model_4q <- function(train) {
+  stopifnot(nrow(train) >= 4, all(is.finite(train$infl)))
+
+  # Extract the 4 most recently observed inflation values
+  mean_4q <- mean(tail(train$infl, 4))
+
+  # Return point forecasts for key horizons
+  tibble::tibble(
+    h = c(1L, 4L, 8L),
+    forecast = rep(mean_4q, 3)
+  )
+}
 ```
 
 ```{r}
 #| label: code-models-jana
-#| file: R/03_models_jana.R
+# ---- R/03_models_jana.R (inlined so this .qmd runs on its own) ----
+# R/02_harness.R:
+#   model_fn(train) -> tibble(h, forecast)
+# where `train` has columns (qtr, infl, unrate, tbill) through forecast origin T.
+
+library(dplyr)
+library(tibble)
+
+
+### Helper Function: Fit different orders of AR models
+# and select the best candidate based on mid BIC
+# Estimates y_t = c + sum_{j=1}^p phi_j y_{t-j} + eps_t for p in 1:max_p.
+# Candidate orders p in 1:4 are compared via BIC on a common sample (starting at
+# t = max_p + 1), then the selected order is refit on all rows available for that p.
+fit_ar_ols <- function(y, qtr, max_p = 4) {
+  n <- length(y)
+  stopifnot(n > max_p + 4, all(is.finite(y))) # check for enough data in series and data is valid
+
+  # Reformats the data to allow for common sample evaluation for valid BIC model selection
+  # accounts for the difference in lags needed for each model
+  idx_common <- (max_p + 1):n
+  d_common <- data.frame(y = y[idx_common])
+  for (j in 1:max_p) {
+    d_common[[paste0("lag", j)]] <- y[idx_common - j]
+  }
+
+  bics <- numeric(max_p)
+  models_common <- list()
+  for (p in 1:max_p) {
+    terms <- paste0("lag", 1:p)
+    m <- lm(reformulate(terms, response = "y"), data = d_common)
+    bics[p] <- BIC(m)
+    models_common[[p]] <- m
+  }
+  best_p <- which.min(bics)
+
+  # Refit selected order using all available historical rows for that p
+  # before only used common data to allow for fair comparison
+  idx_fit <- (best_p + 1):n
+  d_fit <- data.frame(y = y[idx_fit])
+  for (j in 1:best_p) {
+    d_fit[[paste0("lag", j)]] <- y[idx_fit - j]
+  }
+  final_model <- lm(reformulate(paste0("lag", 1:best_p), response = "y"), data = d_fit)
+
+  resid_df <- tibble(
+    qtr = qtr[idx_fit],
+    resid = as.numeric(residuals(final_model))
+  )
+
+  list(
+    fit = final_model,
+    p = best_p,
+    bics = bics,
+    resid = resid_df
+  )
+}
+
+### Helper Function: Multi-step iterated point forecast
+# y_hat_{T+k|T} = c + sum_{j=1}^p phi_j * y_{T+k-j|T}
+# where y_{T+k-j|T} uses actual data if (k - j <= 0) and previous forecasts if (k - j > 0).
+forecast_iterative_ar <- function(y, fit, p, h_max = 8) {
+  coefs <- coef(fit)
+  c_const <- coefs[1]
+  phi <- coefs[-1]
+
+  fc <- numeric(h_max)
+  y_ext <- y
+
+  # calculate the forecast for all horizons up to h_max
+  for (k in 1:h_max) {
+    lags <- rev(tail(y_ext, p))
+    y_next <- c_const + sum(phi * lags)
+    fc[k] <- y_next
+    y_ext <- c(y_ext, y_next)
+  }
+  fc
+}
+
+
+### 4.4.3 Model 3: AR(p) Model
+# Equation: pi_t = c + sum_{j=1}^p phi_j * pi_{t-j} + eps_t
+# Order p in {1, 2, 3, 4} selected by BIC at each origin.
+# Forecasts generated iteratively through 8 quarters.
+
+# Function to fit the best model with order p for Model 3
+fit_ar <- function(train) {
+  fit_ar_ols(train$infl, train$qtr, max_p = 4)
+}
+
+# Create optimal model object for model 3
+model_ar <- function(train) {
+  fit_obj <- fit_ar(train)
+  fc <- forecast_iterative_ar(train$infl, fit_obj$fit, fit_obj$p, h_max = 8)
+  tibble(h = 1:8, forecast = fc)
+}
+
+
+### 4.4.5 Local Mean via Simple Exponential Smoothing (SES)
+# Weights: 95% previous local mean, 5% current inflation (alpha = 0.05).
+# Strictly one-sided: tau_T uses no inflation observation after origin T.
+# Gap: g_t = pi_t - tau_t.
+calc_local_mean <- function(infl, alpha = 0.05) {
+  n <- length(infl)
+  tau <- numeric(n)
+  tau[1] <- infl[1]
+  for (t in 2:n) {
+    tau[t] <- (1 - alpha) * tau[t - 1] + alpha * infl[t]
+  }
+  tau
+}
+
+
+
+### 4.4.6 Model 5: Gap AR Model
+# Local mean: tau_t = 0.95 * tau_{t-1} + 0.05 * pi_t
+# Inflation gap: g_t = pi_t - tau_t
+# Model: g_t = a + sum_{j=1}^p rho_j * g_{t-j} + v_t, p in {1,2,3,4} by BIC.
+# Forecast: pi_hat_{T+h|T} = tau_T + g_hat_{T+h|T}
+
+# Function to fit the best model with order p for Model 4
+# using the smoothing of the local mean to calculate the gap
+fit_gap_ar <- function(train) {
+  tau <- calc_local_mean(train$infl, alpha = 0.05)
+  gap <- train$infl - tau
+  fit_ar_ols(gap, train$qtr, max_p = 4)
+}
+
+model_gap_ar <- function(train) {
+  tau <- calc_local_mean(train$infl, alpha = 0.05)
+  gap <- train$infl - tau
+  tau_T <- tail(tau, 1)
+
+  fit_obj <- fit_ar_ols(gap, train$qtr, max_p = 4)
+  fc_gap <- forecast_iterative_ar(gap, fit_obj$fit, fit_obj$p, h_max = 8)
+  tibble(h = 1:8, forecast = tau_T + fc_gap)
+}
+
+
+### 4.4.7 Model 6: Fixed-Persistence Gap Forecast
+# Restricted specification with fixed persistence = 0.46 (not estimated):
+# pi_hat_{T+h|T} = tau_T + (0.46^h) * g_T
+
+model_gap_fixed <- function(train) {
+  tau <- calc_local_mean(train$infl, alpha = 0.05)
+  tau_T <- tail(tau, 1)
+  g_T <- tail(train$infl, 1) - tau_T
+
+  h <- 1:8
+  fc <- tau_T + (0.46^h) * g_T
+  tibble(h = h, forecast = fc)
+}
 ```
 
 ```{r}
 #| label: code-models-odysseus
-#| file: R/03_models_odysseus.R
+# ---- R/03_models_odysseus.R (inlined so this .qmd runs on its own) ----
+# Stage 2 models 4 and 7: direct AR and direct Phillips curve.
+# Each function receives only the expanding training sample from the harness.
+
+fit_direct <- function(train, h, unemployment = FALSE) {
+  n <- nrow(train)
+  stopifnot(n > h + 8, all(is.finite(train$infl)))
+  if (unemployment) stopifnot(all(is.finite(train$unrate)))
+
+  # A row dated t predicts inflation at t+h, which must already be observed.
+  t <- seq_len(n - h)
+  d <- data.frame(y = train$infl[t + h])
+  for (j in 0:3) {
+    d[[paste0("infl", j)]] <- c(rep(NA_real_, j), train$infl)[t]
+  }
+  if (unemployment) d$unrate <- train$unrate[t]
+
+  formulas <- lapply(1:4, function(p) {
+    terms <- paste0("infl", 0:(p - 1))
+    if (unemployment) terms <- c(terms, "unrate")
+    reformulate(terms, response = "y")
+  })
+  # All four BIC candidates use the same response rows (t = 4,...,n-h).
+  common <- d[4:nrow(d), , drop = FALSE]
+  candidates <- lapply(formulas, function(f) lm(f, data = common))
+  bic <- vapply(candidates, BIC, numeric(1))
+  p <- which.min(bic)
+
+  # Refit the chosen order using every row available for that order.
+  fit <- lm(formulas[[p]], data = d[p:nrow(d), , drop = FALSE])
+  latest <- as.data.frame(as.list(setNames(train$infl[n - 0:3],
+                                          paste0("infl", 0:3))))
+  if (unemployment) latest$unrate <- train$unrate[n]
+  list(forecast = as.numeric(predict(fit, newdata = latest)),
+       p = p, bic = bic, fit = fit)
+}
+
+direct_ar_model <- function(train) {
+  h <- c(1L, 4L, 8L)
+  tibble::tibble(h = h, forecast = vapply(h, function(k) {
+    fit_direct(train, k)$forecast
+  }, numeric(1)))
+}
+
+phillips_model <- function(train) {
+  h <- c(1L, 4L, 8L)
+  tibble::tibble(h = h, forecast = vapply(h, function(k) {
+    fit_direct(train, k, unemployment = TRUE)$forecast
+  }, numeric(1)))
+}
 ```
 
 ## Corrections to the Stage 1 plan
@@ -133,7 +506,91 @@ We model the three-variable macroeconomic system $y_t = (\text{infl}_t, \text{un
 
 ```{r}
 #| label: code-var-chandra
-#| file: R/05_models_chandra.R
+# ---- R/05_models_chandra.R (inlined so this .qmd runs on its own) ----
+# Constant-coefficient VAR(p) model for y_t = (infl, unrate, tbill)'
+
+fit_var <- function(train) {
+  y <- as.matrix(train[, c("infl", "unrate", "tbill")])
+  n <- nrow(y)
+  stopifnot(n >= 10, !anyNA(y))
+
+  # Helper to construct lagged design matrix X and response Y for lag order p
+  build_var_matrices <- function(mat, p) {
+    T_eff <- nrow(mat) - p
+    Y <- mat[(p + 1):nrow(mat), , drop = FALSE]
+    X <- matrix(1, nrow = T_eff, ncol = 1 + 3 * p)
+    for (j in seq_len(p)) {
+      cols <- (2 + 3 * (j - 1)):(1 + 3 * j)
+      X[, cols] <- mat[(p + 1 - j):(nrow(mat) - j), , drop = FALSE]
+    }
+    list(Y = Y, X = X)
+  }
+
+  # Evaluate p in 1:4 by multivariate BIC on a common sample (t = 5, ..., T)
+  common_idx <- 5:n
+  T_common <- length(common_idx)
+
+  bics <- vapply(1:4, function(p) {
+    mats <- build_var_matrices(y, p)
+    # Restrict to common response rows (t = 5, ..., n)
+    keep <- (nrow(mats$Y) - T_common + 1):nrow(mats$Y)
+    Y_c <- mats$Y[keep, , drop = FALSE]
+    X_c <- mats$X[keep, , drop = FALSE]
+
+    B_hat <- qr.solve(X_c, Y_c)
+    E_hat <- Y_c - X_c %*% B_hat
+    Sigma_hat <- crossprod(E_hat) / T_common
+
+    # Multivariate Gaussian BIC: log|Sigma| + (log(T) / T) * (number of free parameters)
+    k_params <- ncol(X_c) * ncol(Y_c)
+    as.numeric(determinant(Sigma_hat, logarithm = TRUE)$modulus) +
+      (log(T_common) / T_common) * k_params
+  }, numeric(1))
+
+  p_opt <- which.min(bics)
+
+  # Refit selected lag order p_opt on all available rows for that p
+  full_mats <- build_var_matrices(y, p_opt)
+  B_opt <- qr.solve(full_mats$X, full_mats$Y)
+  resid <- full_mats$Y - full_mats$X %*% B_opt
+
+  list(
+    p = p_opt,
+    B = B_opt,
+    y_hist = y,
+    resid = resid
+  )
+}
+
+model_var <- function(train) {
+  fit <- fit_var(train)
+  p <- fit$p
+  B <- fit$B
+  y_hist <- fit$y_hist
+  n <- nrow(y_hist)
+
+  # Generate iterative forecasts through h = 8
+  max_h <- 8
+  y_ext <- rbind(y_hist, matrix(NA_real_, nrow = max_h, ncol = 3))
+
+  for (h in seq_len(max_h)) {
+    t_idx <- n + h
+    x_new <- numeric(1 + 3 * p)
+    x_new[1] <- 1
+    for (j in seq_len(p)) {
+      cols <- (2 + 3 * (j - 1)):(1 + 3 * j)
+      x_new[cols] <- y_ext[t_idx - j, ]
+    }
+    y_ext[t_idx, ] <- as.numeric(x_new %*% B)
+  }
+
+  # Retain inflation (column 1) forecasts at horizons h = 1, 4, 8
+  horizons <- c(1L, 4L, 8L)
+  tibble::tibble(
+    h = horizons,
+    forecast = y_ext[n + horizons, 1]
+  )
+}
 ```
 
 ```{r}
@@ -236,7 +693,43 @@ At each forecast origin $T$, the disturbance variances $(\sigma_\eta^2,
 
 ```{r}
 #| label: code-local-level-jana
-#| file: R/05_models_jana.R
+# ---- R/05_models_jana.R (inlined so this .qmd runs on its own) ----
+### 5.3 Step 2: Local-Level State-Space Model
+# Equation:
+#   pi_t = mu_t + eps_t,     eps_t ~ i.i.d. N(0, sigma_eps^2)  (measurement / noise)
+#   mu_t = mu_{t-1} + eta_t, eta_t ~ i.i.d. N(0, sigma_eta^2)  (state / level)
+#
+# At each forecast origin T:
+# 1. Estimate both disturbance variances (sigma_eta^2, sigma_eps^2) by MLE
+#    using data available through T.
+# 2. Use the Kalman filter to estimate the current contemporaneous underlying level, mu_hat_{T|T}.
+# 3. Point forecasts are constant across horizons:
+#    pi_hat_{T+h|T}^{LL} = mu_hat_{T|T}, h in {1, 4, 8}.
+
+fit_local_level <- function(train) {
+  stopifnot(nrow(train) > 0, all(is.finite(train$infl)))
+
+  # Maximum likelihood estimation of disturbance variances via StructTS
+  fit <- stats::StructTS(train$infl, type = "level")
+
+  # Contemporaneous filtered state estimate at origin T: mu_hat_{T|T}
+  mu_T <- as.numeric(tail(fit$fitted[, "level"], 1))
+
+  list(
+    fit = fit,
+    mu_T = mu_T,
+    sigma2_eta = unname(fit$coef["level"]),
+    sigma2_eps = unname(fit$coef["epsilon"])
+  )
+}
+
+model_local_level <- function(train, horizons = c(1L, 4L, 8L)) {
+  fit_obj <- fit_local_level(train)
+  tibble::tibble(
+    h = horizons,
+    forecast = rep(fit_obj$mu_T, length(horizons))
+  )
+}
 ```
 
 ```{r}
@@ -328,12 +821,51 @@ We combine the AR($p$), direct AR, gap AR, fixed gap, Phillips curve, VAR and lo
 
 ```{r}
 #| label: code-combinations-odysseus
-#| file: R/06_combinations_odysseus.R
+# ---- R/06_combinations_odysseus.R (inlined so this .qmd runs on its own) ----
+add_stage3_combinations <- function(results) {
+  components <- c("AR(p)", "Direct AR", "Gap AR", "Fixed gap",
+                  "Phillips curve", "VAR", "Local level")
+  missing <- setdiff(components, results$model)
+  if (length(missing) > 0L) {
+    stop("Missing combination components: ", paste(missing, collapse = ", "))
+  }
+  stopifnot(!any(results$model %in% c("Equal weight", "Inverse RMSE")))
+
+  forecasts <- results |> dplyr::filter(model %in% components)
+  combined <- forecasts |>
+    dplyr::group_by(origin, h, target, actual) |>
+    dplyr::group_modify(function(current, key) {
+      stopifnot(nrow(current) == length(components),
+                setequal(current$model, components))
+      equal_weight <- mean(current$forecast)
+      past <- forecasts |>
+        dplyr::filter(h == key$h, target <= key$origin) |>
+        dplyr::group_by(model) |>
+        dplyr::summarise(n = dplyr::n(), rmse = sqrt(mean(error^2)),
+                         .groups = "drop")
+
+      inverse_rmse <- equal_weight
+      if (nrow(past) == length(components) && all(past$n >= 8L)) {
+        rmse <- past$rmse[match(current$model, past$model)]
+        stopifnot(all(is.finite(rmse)), all(rmse > 0))
+        inverse_rmse <- stats::weighted.mean(current$forecast, 1 / rmse)
+      }
+      tibble::tibble(model = c("Equal weight", "Inverse RMSE"),
+                     forecast = c(equal_weight, inverse_rmse))
+    }) |>
+    dplyr::ungroup() |>
+    dplyr::mutate(error = actual - forecast) |>
+    dplyr::select(model, origin, h, target, forecast, actual, error)
+
+  dplyr::bind_rows(results, combined)
+}
 ```
 
 The combined forecasts use the same 80, 77 and 73 target quarters as the individual models, respectively for horizons 1, 4 and 8. The first inverse-RMSE weights are used at origins 2001Q4, 2002Q3 and 2003Q3, respectively. At each of those origins the eighth forecast error is observed.
 
-## Running all eleven methods
+All nine individual models and the two combinations are then run through the
+shared harness on the same schedule, and the forecasts are frozen before any
+evaluation.
 
 ```{r}
 #| label: run-models
@@ -366,7 +898,77 @@ results |>
 
 ```{r}
 #| label: code-evaluation-odysseus
-#| file: R/04_evaluation_odysseus.R
+# ---- R/04_evaluation_odysseus.R (inlined so this .qmd runs on its own) ----
+# Stage 2 Step 4: evaluate the standard table returned by run_harness().
+# Works for the complete team output or an explicitly labelled subset.
+
+evaluate_forecasts <- function(results, benchmark = NULL) {
+  required <- c("model", "origin", "h", "target", "forecast", "actual", "error")
+  stopifnot(all(required %in% names(results)), nrow(results) > 0)
+  d <- tibble::as_tibble(results)
+  d$origin <- tsibble::yearquarter(d$origin)
+  d$target <- tsibble::yearquarter(d$target)
+  stopifnot(!anyNA(d[required]),
+            all(is.finite(d$forecast)), all(is.finite(d$actual)),
+            all(is.finite(d$error)),
+            max(abs(d$error - (d$actual - d$forecast))) < 1e-10,
+            !anyDuplicated(d[c("model", "origin", "h")]))
+
+  # Require the full course schedule for every included model, not just counts.
+  schedule <- tidyr::crossing(
+    origin = seq(tsibble::yearquarter("1999 Q4"),
+                 tsibble::yearquarter("2019 Q3"), by = 1),
+    h = c(1L, 4L, 8L)) |>
+    dplyr::mutate(target = origin + h) |>
+    dplyr::filter(target <= tsibble::yearquarter("2019 Q4"))
+  for (m in unique(d$model)) {
+    x <- d[d$model == m, c("origin", "h", "target")]
+    if (nrow(x) != nrow(schedule) ||
+        nrow(dplyr::anti_join(schedule, x,
+                             by = c("origin", "h", "target"))) > 0) {
+      stop("Incomplete or mismatched forecast schedule for model: ", m)
+    }
+  }
+  actuals <- d |>
+    dplyr::group_by(target) |>
+    dplyr::summarise(spread = max(actual) - min(actual), .groups = "drop")
+  stopifnot(all(actuals$spread < 1e-10))
+
+  scores <- d |>
+    dplyr::group_by(model, h) |>
+    dplyr::summarise(n = dplyr::n(), RMSE = sqrt(mean(error^2)),
+                     MAE = mean(abs(error)), ME = mean(error), .groups = "drop")
+  # A provisional subset has no relative score without the required benchmark.
+  scores$relative_RMSE <- NA_real_
+  if (!is.null(benchmark)) {
+    stopifnot(length(benchmark) == 1L, benchmark %in% d$model)
+    reference <- scores |>
+      dplyr::filter(model == benchmark) |>
+      dplyr::select(h, benchmark_RMSE = RMSE)
+    stopifnot(all(reference$benchmark_RMSE > 0))
+    scores <- scores |>
+      dplyr::left_join(reference, by = "h") |>
+      dplyr::mutate(relative_RMSE = RMSE / benchmark_RMSE)
+  }
+  scores |>
+    dplyr::select(model, h, n, RMSE, relative_RMSE, MAE, ME) |>
+    dplyr::arrange(h, RMSE)
+}
+
+# Command-line mode is for the complete seven-model table.
+if (sys.nframe() == 0L) {
+  args <- commandArgs(trailingOnly = TRUE)
+  if (length(args) != 3L) {
+    stop("Usage: Rscript R/04_evaluation_odysseus.R forecasts.csv benchmark_label scores.csv")
+  }
+  forecasts <- read.csv(args[1])
+  if (length(unique(forecasts$model)) != 7L) {
+    stop("The final Stage 2 table requires all seven core models.")
+  }
+  scores <- evaluate_forecasts(forecasts, benchmark = args[2])
+  write.csv(scores, args[3], row.names = FALSE)
+  print(scores)
+}
 ```
 
 ```{r}
@@ -401,7 +1003,139 @@ The Diebold–Mariano–Harvey–Leybourne–Newbold (DM–HLN) test (Diebold an
 
 ```{r}
 #| label: code-dm-hln-jana
-#| file: R/06_dm_hln_jana.R
+# ---- R/06_dm_hln_jana.R (inlined so this .qmd runs on its own) ----
+# R/06_dm_hln_jana.R
+# Step 5: Conduct all DM-HLN comparisons across the pre-specified pairs.
+# 
+# Comparisons required by Section 5.6:
+#   1. Each other model vs. 4Q average benchmark
+#   2. Gap AR vs. AR(p) (changing-mean specification)
+#   3. Phillips curve vs. Direct AR (contribution of unemployment)
+#   4. Local level vs. AR(p) (changing inflation level)
+#   5. VAR vs. AR(p) (contribution of additional variables)
+#   6. Each forecast combination vs. individual model with lowest RMSE at that horizon
+
+library(dplyr)
+library(tibble)
+library(tidyr)
+library(forecast)
+
+#' Run course DM-HLN test for two models at a single horizon
+#'
+#' @param data Complete forecast results tibble
+#' @param m1 Name of model 1
+#' @param m2 Name of model 2
+#' @param h Horizon (1, 4, or 8)
+#' @return A 1-row tibble with comparison metrics and test results, or NULL if unavailable
+run_dm_hln <- function(data, m1, m2, h) {
+  # Verify both models exist in data
+  if (!m1 %in% data$model || !m2 %in% data$model) {
+    return(NULL)
+  }
+
+  d1 <- data |> filter(model == m1, h == !!h) |> select(origin, error1 = error)
+  d2 <- data |> filter(model == m2, h == !!h) |> select(origin, error2 = error)
+
+  # Match on common origins
+  matched <- inner_join(d1, d2, by = "origin") |> arrange(origin)
+
+  if (nrow(matched) < 3) {
+    return(NULL)
+  }
+
+  test <- forecast::dm.test(
+    e1 = matched$error1,
+    e2 = matched$error2,
+    h = h,
+    power = 2,
+    alternative = "two.sided",
+    varestimator = "bartlett"
+  )
+
+  rmse1 <- sqrt(mean(matched$error1^2))
+  rmse2 <- sqrt(mean(matched$error2^2))
+  diff_rmse <- rmse1 - rmse2
+
+  tibble(
+    Comparison = paste(m1, "vs", m2),
+    h = as.integer(h),
+    `RMSE diff` = round(diff_rmse, 3),
+    `DM-HLN stat` = round(unname(test$statistic), 3),
+    `p-value` = round(test$p.value, 4)
+  )
+}
+
+#' Generate all 6 Step 5 DM-HLN tables
+#'
+#' @param all_data Forecast results (with or without combinations)
+#' @return A list of 6 tibbles corresponding to items 1 through 6
+compute_all_dm_hln_tables <- function(all_data) {
+  horizons <- c(1L, 4L, 8L)
+  models_present <- unique(all_data$model)
+
+  # 1. Each other model vs. 4Q average benchmark
+  # Dynamically select only models that actually exist in all_data
+  other_models <- setdiff(models_present, "4Q average")
+  table1 <- bind_rows(lapply(horizons, function(hh) {
+    bind_rows(lapply(other_models, function(m) run_dm_hln(all_data, m, "4Q average", hh)))
+  }))
+
+  # 2. Gap AR vs. AR(p)
+  table2 <- if (all(c("Gap AR", "AR(p)") %in% models_present)) {
+    bind_rows(lapply(horizons, function(hh) run_dm_hln(all_data, "Gap AR", "AR(p)", hh)))
+  } else {
+    tibble(Note = "Gap AR or AR(p) not available.")
+  }
+
+  # 3. Phillips curve vs. Direct AR
+  table3 <- if (all(c("Phillips curve", "Direct AR") %in% models_present)) {
+    bind_rows(lapply(horizons, function(hh) run_dm_hln(all_data, "Phillips curve", "Direct AR", hh)))
+  } else {
+    tibble(Note = "Phillips curve or Direct AR not available.")
+  }
+
+  # 4. Local level vs. AR(p)
+  table4 <- if (all(c("Local level", "AR(p)") %in% models_present)) {
+    bind_rows(lapply(horizons, function(hh) run_dm_hln(all_data, "Local level", "AR(p)", hh)))
+  } else {
+    tibble(Note = "Local level or AR(p) not available.")
+  }
+
+  # 5. VAR vs. AR(p)
+  table5 <- if (all(c("VAR", "AR(p)") %in% models_present)) {
+    bind_rows(lapply(horizons, function(hh) run_dm_hln(all_data, "VAR", "AR(p)", hh)))
+  } else {
+    tibble(Note = "VAR or AR(p) not available.")
+  }
+
+  # 6. Combinations vs. individual model with lowest RMSE at that horizon
+  comb_present <- intersect(c("Equal weight", "Inverse RMSE"), models_present)
+  table6 <- if (length(comb_present) > 0) {
+    bind_rows(lapply(horizons, function(hh) {
+      indiv_scores <- all_data |>
+        filter(h == hh, !model %in% c("Equal weight", "Inverse RMSE")) |>
+        group_by(model) |>
+        summarise(rmse = sqrt(mean(error^2)), .groups = "drop") |>
+        arrange(rmse)
+      best_indiv <- indiv_scores$model[1]
+
+      bind_rows(lapply(comb_present, function(comb_m) {
+        run_dm_hln(all_data, comb_m, best_indiv, hh)
+      }))
+    }))
+  } else {
+    tibble(Note = "Combination models ('Equal weight', 'Inverse RMSE') not yet present in data.")
+  }
+
+  list(
+    Table1_Benchmark   = table1,
+    Table2_Gap_vs_AR   = table2,
+    Table3_PC_vs_Direct = table3,
+    Table4_LL_vs_AR    = table4,
+    Table5_VAR_vs_AR   = table5,
+    Table6_Comb_vs_Best = table6
+  )
+}
 ```
 
 ```{r}
