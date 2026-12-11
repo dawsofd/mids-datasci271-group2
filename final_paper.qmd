@@ -94,7 +94,7 @@ Every model is re-estimated on an expanding window. At a forecast origin $T$, a 
 ## Core models from Stage 2
 
 | \# | Model | Forecast of $\pi_{T+h}$ |
-|:-------------|:------------------|:--------------------------------------|
+|:-----------------------|:-----------------------|:-----------------------|
 | 1 | Random walk | $\pi_T$ |
 | 2 | Four-quarter average (benchmark) | mean of $\pi_{T-3},\ldots,\pi_T$ |
 | 3 | AR($p$) | iterated AR, $p\in\{1,\ldots,4\}$ by BIC |
@@ -239,6 +239,89 @@ At each forecast origin $T$, the disturbance variances $(\sigma_\eta^2,
 #| file: R/05_models_jana.R
 ```
 
+```{r}
+#| label: local-level-diagnostics
+init_train <- q |> filter(qtr <= yearquarter("1999 Q4"))
+ll_fit <- fit_local_level(init_train)
+ll_y <- init_train$infl
+ll_n <- length(ll_y)
+Q_ll <- ll_fit$sigma2_eta
+H_ll <- ll_fit$sigma2_eps
+
+# Standardized one-step innovations (StructTS sets diffuse t = 1 to 0)
+e_ll <- as.numeric(residuals(ll_fit$fit))[-1]
+lb_ll <- Box.test(e_ll, lag = 10, type = "Ljung-Box", fitdf = 0)
+sw_ll <- shapiro.test(e_ll)
+
+# Kalman filter + backward disturbance smoother for standardized state disturbances
+ll_a <- ll_P <- ll_v <- ll_F <- ll_L <- numeric(ll_n)
+ll_m <- ll_y[1]; ll_C <- H_ll
+for (t in 2:ll_n) {
+  ll_a[t] <- ll_m; ll_P[t] <- ll_C + Q_ll
+  ll_v[t] <- ll_y[t] - ll_a[t]
+  ll_F[t] <- ll_P[t] + H_ll
+  ll_K <- ll_P[t] / ll_F[t]
+  ll_L[t] <- 1 - ll_K
+  ll_m <- ll_a[t] + ll_K * ll_v[t]
+  ll_C <- ll_P[t] * ll_L[t]
+}
+ll_r <- ll_N <- numeric(ll_n)
+for (t in ll_n:2) {
+  ll_r[t - 1] <- ll_v[t] / ll_F[t] + ll_L[t] * ll_r[t]
+  ll_N[t - 1] <- 1 / ll_F[t] + ll_L[t]^2 * ll_N[t]
+}
+state_std <- c(ll_r[1:(ll_n - 1)] / sqrt(ll_N[1:(ll_n - 1)]), NA_real_)
+top_state <- order(abs(state_std), decreasing = TRUE, na.last = NA)[1:3]
+
+ll_diag_tbl <- tibble::tibble(
+  Diagnostic = c(
+    "Innovation mean",
+    "Innovation variance",
+    "Ljung-Box(10) on standardized innovations",
+    "Shapiro-Wilk normality test"
+  ),
+  Statistic = c(
+    sprintf("%.3f", mean(e_ll)),
+    sprintf("%.3f", var(e_ll)),
+    sprintf("%.2f", unname(lb_ll$statistic)),
+    sprintf("%.3f", unname(sw_ll$statistic))
+  ),
+  `p-value` = c(
+    "—", "—",
+    format.pval(lb_ll$p.value, digits = 3, eps = 0.001),
+    format.pval(sw_ll$p.value, digits = 3, eps = 0.001)
+  )
+)
+
+knitr::kable(
+  ll_diag_tbl, booktabs = TRUE,
+  caption = "Initial-sample (1960Q1–1999Q4) local-level standardized innovation diagnostics."
+)
+```
+
+```{r}
+#| label: fig-ll-diagnostics
+#| fig-width: 7
+#| fig-height: 2.8
+#| fig-cap: "Local-level diagnostics (1960Q1–1999Q4): normal Q-Q plot of standardized one-step innovations (left) and standardized smoothed state disturbances $\\hat{\\eta}_t/\\sqrt{\\mathrm{Var}(\\hat{\\eta}_t)}$ (right)."
+p_qq <- ggplot(data.frame(e = e_ll), aes(sample = e)) +
+  stat_qq(size = 1.1, color = "#246B8E") +
+  stat_qq_line(color = "black") +
+  labs(x = "Normal quantile", y = "Sample quantile", title = "Innovation Q-Q plot")
+
+state_df <- data.frame(qtr = as.Date(init_train$qtr), std = state_std) |>
+  filter(!is.na(std))
+p_state <- ggplot(state_df, aes(qtr, std)) +
+  geom_hline(yintercept = 0, color = "grey55") +
+  geom_hline(yintercept = c(-2, 2), linetype = "dashed", color = "firebrick") +
+  geom_segment(aes(xend = qtr, yend = 0), color = "#246B8E") +
+  labs(x = NULL, y = "Std. disturbance", title = "Smoothed state disturbances")
+
+patchwork::wrap_plots(p_qq, p_state, widths = c(1, 1.35))
+```
+
+In the initial sample (1960Q1–1999Q4), standardized one-step innovations have mean `r sprintf("%.3f", mean(e_ll))` and variance `r sprintf("%.3f", var(e_ll))`, but the Ljung–Box test rejects zero autocorrelation ($p < 0.01$) and the Q–Q plot and Shapiro–Wilk test reject normality ($p < 0.001$). Smoothed state disturbances peak at 1972Q4–1973Q1 and 1981Q3–1982Q3, capturing the Stage 2 inflation regime shifts.
+
 # Step 3: Forecast combinations
 
 We combine the AR($p$), direct AR, gap AR, fixed gap, Phillips curve, VAR and local-level forecasts. The two benchmarks are evaluated separately. The equal-weight forecast averages the seven predictions at each origin and horizon. The inverse-RMSE forecast uses only errors whose targets have been observed by that origin, calculated separately for each horizon. It uses equal weights until all seven models have at least eight such errors, then weights each prediction in proportion to the reciprocal of its past RMSE.
@@ -343,27 +426,12 @@ knitr::kable(dm_hln_tables$Table6_Comb_vs_Best, booktabs = TRUE,
              caption = "DM–HLN tests: Forecast combinations versus best individual model (Fixed gap).")
 ```
 
-- **All models vs. 4Q average:** While Fixed gap ($h=1,4,8$), Gap AR ($h=4,8$),
-  Local level ($h=1,8$), and both combinations ($h=4,8$) achieve lower RMSE
-  than the 4Q average at selected horizons, no model shows a statistically
-  significant difference at any horizon ($p \ge 0.0512$; closest is Fixed gap
-  at $h=4$, $\text{diff}=-0.195$, $p=0.0512$).
-- **Gap AR vs. AR($p$):** Gap AR lowers RMSE at every horizon and is
-  statistically significant at $h=4$ ($\text{diff}=-0.109$, $p=0.0284$) and
-  $h=8$ ($\text{diff}=-0.237$, $p=0.0045$), though not at $h=1$ ($p=0.1606$).
-- **Phillips curve vs. Direct AR:** Adding unemployment slightly increases RMSE
-  at all three horizons ($\text{diff}=+0.058, +0.008, +0.050$), with no
-  significant difference ($p \ge 0.1829$).
-- **Local level vs. AR($p$):** Local level reduces RMSE slightly at $h=1$
-  ($-0.057$) and $h=8$ ($-0.096$) and is slightly higher at $h=4$ ($+0.009$),
-  with no significant differences ($p \ge 0.5114$).
-- **VAR vs. AR($p$):** The VAR in levels posts higher RMSE at every horizon
-  ($\text{diff}=+0.218, +0.116, +0.187$), though differences are not
-  statistically significant ($p \ge 0.2567$).
-- **Combinations vs. Fixed gap:** Both Equal weight and Inverse RMSE have higher
-  RMSE than Fixed gap at every horizon; Fixed gap's advantage is statistically
-  significant at $h=4$ ($\text{diff}=+0.186$ and $+0.182$, both $p=0.0383$),
-  and insignificant at $h=1$ ($p \ge 0.7872$) and $h=8$ ($p \ge 0.1061$).
+- **All models vs. 4Q average:** While Fixed gap ($h=1,4,8$), Gap AR ($h=4,8$), Local level ($h=1,8$), and both combinations ($h=4,8$) achieve lower RMSE than the 4Q average at selected horizons, no model shows a statistically significant difference at any horizon ($p \ge 0.0512$; closest is Fixed gap at $h=4$, $\text{diff}=-0.195$, $p=0.0512$).
+- **Gap AR vs. AR(**$p$): Gap AR lowers RMSE at every horizon and is statistically significant at $h=4$ ($\text{diff}=-0.109$, $p=0.0284$) and $h=8$ ($\text{diff}=-0.237$, $p=0.0045$), though not at $h=1$ ($p=0.1606$).
+- **Phillips curve vs. Direct AR:** Adding unemployment slightly increases RMSE at all three horizons ($\text{diff}=+0.058, +0.008, +0.050$), with no significant difference ($p \ge 0.1829$).
+- **Local level vs. AR(**$p$): Local level reduces RMSE slightly at $h=1$ ($-0.057$) and $h=8$ ($-0.096$) and is slightly higher at $h=4$ ($+0.009$), with no significant differences ($p \ge 0.5114$).
+- **VAR vs. AR(**$p$): The VAR in levels posts higher RMSE at every horizon ($\text{diff}=+0.218, +0.116, +0.187$), though differences are not statistically significant ($p \ge 0.2567$).
+- **Combinations vs. Fixed gap:** Both Equal weight and Inverse RMSE have higher RMSE than Fixed gap at every horizon; Fixed gap's advantage is statistically significant at $h=4$ ($\text{diff}=+0.186$ and $+0.182$, both $p=0.0383$), and insignificant at $h=1$ ($p \ge 0.7872$) and $h=8$ ($p \ge 0.1061$).
 
 # Step 6: Selection of one model for post-2020 evaluation
 
