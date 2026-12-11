@@ -390,6 +390,10 @@ The Diebold–Mariano–Harvey–Leybourne–Newbold (DM–HLN) test (Diebold an
 #| results: asis
 dm_hln_tables <- compute_all_dm_hln_tables(results)
 
+# Display Table 1 (All models vs. 4Q average benchmark)
+knitr::kable(dm_hln_tables$Table1_Benchmark, booktabs = TRUE,
+             caption = "DM–HLN tests: All models versus 4Q average benchmark.")
+
 # Display Tables 2 through 6 (Model vs Model comparisons)
 knitr::kable(dm_hln_tables$Table2_Gap_vs_AR, booktabs = TRUE,
              caption = "DM–HLN tests: Gap AR versus AR(p).")
@@ -403,6 +407,11 @@ knitr::kable(dm_hln_tables$Table6_Comb_vs_Best, booktabs = TRUE,
              caption = "DM–HLN tests: Forecast combinations versus best individual model (Fixed gap).")
 ```
 
+- **All models vs. 4Q average:** While Fixed gap ($h=1,4,8$), Gap AR ($h=4,8$),
+  Local level ($h=1,8$), and both combinations ($h=4,8$) achieve lower RMSE
+  than the 4Q average at selected horizons, no model shows a statistically
+  significant difference at any horizon ($p \ge 0.0512$; closest is Fixed gap
+  at $h=4$, $\text{diff}=-0.195$, $p=0.0512$).
 - **Gap AR vs. AR($p$):** Gap AR lowers RMSE at every horizon and is
   statistically significant at $h=4$ ($\text{diff}=-0.109$, $p=0.0284$) and
   $h=8$ ($\text{diff}=-0.237$, $p=0.0045$), though not at $h=1$ ($p=0.1606$).
