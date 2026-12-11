@@ -265,7 +265,7 @@ difference.
 
 # Step 2: Local-level state-space model
 
-The **local-level state-space model** (`fit_local_level()` and `model_local_level()` in `R/03_models_jana.R`) decomposes observed inflation into a time-varying underlying level $\mu_t$ plus transitory measurement noise:
+The **local-level state-space model** (`fit_local_level()` and `model_local_level()` in `R/05_models_jana.R`) decomposes observed inflation into a time-varying underlying level $\mu_t$ plus transitory measurement noise:
 
 $$\pi_t = \mu_t + \varepsilon_t, \quad \varepsilon_t \sim \text{i.i.d. } N(0, \sigma_\varepsilon^2),
 \qquad
@@ -273,6 +273,11 @@ $$\pi_t = \mu_t + \varepsilon_t, \quad \varepsilon_t \sim \text{i.i.d. } N(0, \s
 
 At each forecast origin $T$, the disturbance variances $(\sigma_\eta^2,
 \sigma_\varepsilon^2)$ are estimated by maximum likelihood via `stats::StructTS(..., type = "level")` using only data through $T$, and the Kalman filter extracts the contemporaneous filtered level $\hat{\mu}_{T|T}$. Because the latent level follows a random walk with zero-mean innovations, the point forecast at every horizon $h \in \{1, 4, 8\}$ is simply $\hat{\pi}_{T+h|T} = \hat{\mu}_{T|T}$, allowing the typical inflation level to adapt smoothly to persistent shifts without imposing a fixed historical mean.
+
+```{r}
+#| label: code-local-level-jana
+#| file: R/05_models_jana.R
+```
 
 # Step 3: Forecast combinations
 
