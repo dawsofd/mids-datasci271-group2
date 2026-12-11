@@ -17,7 +17,6 @@ execute:
   message: false
 ---
 
-
 ```{r}
 #| label: setup
 knitr::opts_chunk$set(fig.align = "center", fig.pos = "H")
@@ -29,23 +28,13 @@ library(slider)
 
 ## Data
 
-We use three monthly FRED series from the instructor-provided course files:
-headline CPI (`CPIAUCSL`, seasonally adjusted, 1982-84 = 100), the civilian
-unemployment rate (`UNRATE`, percent), and the three-month Treasury bill rate
-(`TB3MS`, percent, discount basis). Each quarter takes its quarter-end month
-(March, June, September, or December), so each quarterly value is the level at
-the end of that quarter rather than an average across months.
+We use three monthly FRED series from the instructor-provided course files: headline CPI (`CPIAUCSL`, seasonally adjusted, 1982-84 = 100), the civilian unemployment rate (`UNRATE`, percent), and the three-month Treasury bill rate (`TB3MS`, percent, discount basis). Each quarter takes its quarter-end month (March, June, September, or December), so each quarterly value is the level at the end of that quarter rather than an average across months.
 
 Inflation is annualized quarter-over-quarter CPI growth,
 
-$$
-\pi_t=400\log\left(\frac{P_t}{P_{t-1}}\right),
-$$
+$$\pi_t=400\log\left(\frac{P_t}{P_{t-1}}\right),$$
 
-where $P_t$ is end-of-quarter CPI. If CPI rises from 100 to 101,
-$\pi_t=400\log(1.01)\approx 3.98$ percent. December 1959 CPI is the base for
-1960Q1. The shared data loader, `R/01_data.R`, builds the quarterly series used
-throughout.
+where $P_t$ is end-of-quarter CPI. If CPI rises from 100 to 101, $\pi_t=400\log(1.01)\approx 3.98$ percent. December 1959 CPI is the base for 1960Q1. The shared data loader, `R/01_data.R`, builds the quarterly series used throughout.
 
 ```{r}
 #| label: code-data
@@ -85,30 +74,17 @@ for (j in seq_along(series)) {
 }
 ```
 
-All three series are highly persistent in @fig-initial, and the mean of
-inflation shifts over 1960-1999. In Stage 2, ADF tests rejected a unit root
-only after differencing and KPSS rejected stationarity in levels for all three
-series, so we treat each as $I(1)$ provisionally. Mean breaks for inflation
-fall at 1973Q1 and 1981Q4, the start and end of the high-inflation period. A
-fixed historical inflation level is therefore not credible, which motivates
-the changing-mean models and makes the VAR in levels a limitation.
+All three series are highly persistent in @fig-initial, and the mean of inflation shifts over 1960-1999. In Stage 2, ADF tests rejected a unit root only after differencing and KPSS rejected stationarity in levels for all three series, so we treat each as $I(1)$ provisionally. Mean breaks for inflation fall at 1973Q1 and 1981Q4, the start and end of the high-inflation period. A fixed historical inflation level is therefore not credible, which motivates the changing-mean models and makes the VAR in levels a limitation.
 
 ## Forecasting design
 
-| Period | Role |
-|---|---|
-| 1960Q1-1999Q4 | Initial analysis, design, and estimation |
+| Period        | Role                                              |
+|---------------|---------------------------------------------------|
+| 1960Q1-1999Q4 | Initial analysis, design, and estimation          |
 | 2000Q1-2019Q4 | Historical out-of-sample comparison and selection |
-| 2020Q1-2026Q2 | Final evaluation and monitoring |
+| 2020Q1-2026Q2 | Final evaluation and monitoring                   |
 
-Every model is re-estimated on an expanding window. At a forecast origin $T$,
-a model sees only quarters 1960Q1 through $T$; lag selection, local-mean
-construction, and estimation all use that sample. The first origin is 1999Q4
-and the last target is 2019Q4, so the historical comparison has 80, 77, and 73
-errors at $h=1,4,8$. The error is actual minus forecast,
-$e_t=\pi_t-\hat\pi_t$, so a positive error means underprediction. The shared
-harness, `R/02_harness.R`, produces every model's forecasts on this schedule
-and checks the counts and the absence of look-ahead.
+Every model is re-estimated on an expanding window. At a forecast origin $T$, a model sees only quarters 1960Q1 through $T$; lag selection, local-mean construction, and estimation all use that sample. The first origin is 1999Q4 and the last target is 2019Q4, so the historical comparison has 80, 77, and 73 errors at $h=1,4,8$. The error is actual minus forecast, $e_t=\pi_t-\hat\pi_t$, so a positive error means underprediction. The shared harness, `R/02_harness.R`, produces every model's forecasts on this schedule and checks the counts and the absence of look-ahead.
 
 ```{r}
 #| label: code-harness
@@ -117,8 +93,8 @@ and checks the counts and the absence of look-ahead.
 
 ## Core models from Stage 2
 
-| # | Model | Forecast of $\pi_{T+h}$ |
-|:-|:----------------|:-------------------------------|
+| \# | Model | Forecast of $\pi_{T+h}$ |
+|:-------------|:------------------|:--------------------------------------|
 | 1 | Random walk | $\pi_T$ |
 | 2 | Four-quarter average (benchmark) | mean of $\pi_{T-3},\ldots,\pi_T$ |
 | 3 | AR($p$) | iterated AR, $p\in\{1,\ldots,4\}$ by BIC |
@@ -127,12 +103,7 @@ and checks the counts and the absence of look-ahead.
 | 6 | Fixed gap | $\tau_T+0.46^h g_T$ |
 | 7 | Phillips curve | direct AR plus unemployment at $T$ |
 
-The local mean is $\tau_t=0.95\tau_{t-1}+0.05\pi_t$. In Stage 2, the gap AR
-left no detectable autocorrelation in its residuals (Ljung-Box $Q(8)=7.19$,
-$p=0.21$), but its error variance was not constant: the residual standard
-deviation was about 1.2-1.4 percentage points in calm periods and 2.6-3.1 in
-1973-1986 and 2005-2019. Dropping 2008Q4 alone lowered its one-step RMSE from
-3.06 to 2.28, so small RMSE differences should be read with care.
+The local mean is $\tau_t=0.95\tau_{t-1}+0.05\pi_t$. In Stage 2, the gap AR left no detectable autocorrelation in its residuals (Ljung-Box $Q(8)=7.19$, $p=0.21$), but its error variance was not constant: the residual standard deviation was about 1.2-1.4 percentage points in calm periods and 2.6-3.1 in 1973-1986 and 2005-2019. Dropping 2008Q4 alone lowered its one-step RMSE from 3.06 to 2.28, so small RMSE differences should be read with care.
 
 ```{r}
 #| label: code-models-chandra
@@ -152,7 +123,7 @@ deviation was about 1.2-1.4 percentage points in calm periods and 2.6-3.1 in
 ## Corrections to the Stage 1 plan
 
 | Original decision | Corrected decision | Reason | Made without using post-2020 outcomes? |
-|---|---|---|---|
+|------------------|------------------|------------------|------------------|
 | Each member's own FRED download | Instructor-provided course CSVs | One common data vintage for the group | Yes |
 | ADF lag length chosen by BIC across different sample sizes | BIC comparison on a common sample | BIC is only comparable on the same observations | Yes |
 
@@ -248,20 +219,9 @@ knitr::kable(
 )
 ```
 
-In the initial sample (1960Q1–1999Q4), the largest companion eigenvalue
-modulus was `r sprintf("%.3f", max(var_roots))`. The fitted VAR is stable
-because this value is below one, and its persistence means that forecasts
-can converge slowly toward the model's fixed long-run mean. The inflation
-mean breaks documented in Stage 2 make a single long-run mean harder to
-justify across the full sample.
+In the initial sample (1960Q1–1999Q4), the largest companion eigenvalue modulus was `r sprintf("%.3f", max(var_roots))`. The fitted VAR is stable because this value is below one, and its persistence means that forecasts can converge slowly toward the model's fixed long-run mean. The inflation mean breaks documented in Stage 2 make a single long-run mean harder to justify across the full sample.
 
-The multivariate ARCH–LM and Jarque–Bera tests follow Lütkepohl (2005).
-The multivariate ARCH–LM test finds evidence of time-varying conditional
-variance ($p$ `r if (arch_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", arch_pval))`),
-and the multivariate Jarque–Bera test rejects normality ($p$ `r if (jb_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", jb_pval))`).
-The VAR had higher out-of-sample RMSE than the univariate $\text{AR}(p)$
-at each horizon. The DM–HLN tests found no statistically significant
-difference.
+The multivariate ARCH–LM and Jarque–Bera tests follow Lütkepohl (2005). The multivariate ARCH–LM test finds evidence of time-varying conditional variance ($p$ `r if (arch_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", arch_pval))`), and the multivariate Jarque–Bera test rejects normality ($p$ `r if (jb_pval < 0.001) "< 0.001" else paste("=", sprintf("%.3f", jb_pval))`). The VAR had higher out-of-sample RMSE than the univariate $\text{AR}(p)$ at each horizon. The DM–HLN tests found no statistically significant difference.
 
 # Step 2: Local-level state-space model
 
@@ -281,23 +241,14 @@ At each forecast origin $T$, the disturbance variances $(\sigma_\eta^2,
 
 # Step 3: Forecast combinations
 
-We combine the AR($p$), direct AR, gap AR, fixed gap, Phillips curve, VAR and
-local-level forecasts. The two benchmarks are evaluated separately. The
-equal-weight forecast averages the seven predictions at each origin and
-horizon. The inverse-RMSE forecast uses only errors whose targets have been
-observed by that origin, calculated separately for each horizon. It uses
-equal weights until all seven models have at least eight such errors, then
-weights each prediction in proportion to the reciprocal of its past RMSE.
+We combine the AR($p$), direct AR, gap AR, fixed gap, Phillips curve, VAR and local-level forecasts. The two benchmarks are evaluated separately. The equal-weight forecast averages the seven predictions at each origin and horizon. The inverse-RMSE forecast uses only errors whose targets have been observed by that origin, calculated separately for each horizon. It uses equal weights until all seven models have at least eight such errors, then weights each prediction in proportion to the reciprocal of its past RMSE.
 
 ```{r}
 #| label: code-combinations-odysseus
 #| file: R/06_combinations_odysseus.R
 ```
 
-The combined forecasts use the same 80, 77 and 73 target quarters as the
-individual models, respectively for horizons 1, 4 and 8. The first
-inverse-RMSE weights are used at origins 2001Q4, 2002Q3 and 2003Q3,
-respectively. At each of those origins the eighth forecast error is observed.
+The combined forecasts use the same 80, 77 and 73 target quarters as the individual models, respectively for horizons 1, 4 and 8. The first inverse-RMSE weights are used at origins 2001Q4, 2002Q3 and 2003Q3, respectively. At each of those origins the eighth forecast error is observed.
 
 ## Running all eleven methods
 
@@ -348,26 +299,11 @@ knitr::kable(main_tbl, digits = 3, booktabs = TRUE,
   caption = "Relative RMSE against the four-quarter average, targets through 2019Q4.")
 ```
 
-Fixed gap had the lowest RMSE at all three horizons. At one quarter, its
-RMSE was about 1.2% below the four-quarter average, while both models had an
-MAE of 1.873 percentage points. Much of the RMSE advantage came from 2008Q4,
-when fixed gap overpredicted by 16.82 percentage points and the benchmark
-overpredicted by 18.74. Without that quarter, the benchmark has the lowest
-one-quarter RMSE. The local-level model had the lowest one-quarter MAE in the
-full sample.
+Fixed gap had the lowest RMSE at all three horizons. At one quarter, its RMSE was about 1.2% below the four-quarter average, while both models had an MAE of 1.873 percentage points. Much of the RMSE advantage came from 2008Q4, when fixed gap overpredicted by 16.82 percentage points and the benchmark overpredicted by 18.74. Without that quarter, the benchmark has the lowest one-quarter RMSE. The local-level model had the lowest one-quarter MAE in the full sample.
 
-At four and eight quarters, fixed gap had lower RMSE and MAE than the
-benchmark. Gap AR and both combinations also had lower RMSE at these
-horizons, and local level edged the benchmark at eight quarters. The two
-combinations performed similarly. The inverse-RMSE weights reduced RMSE by
-less than 0.005 percentage points at four and eight quarters and raised it
-slightly at one quarter.
+At four and eight quarters, fixed gap had lower RMSE and MAE than the benchmark. Gap AR and both combinations also had lower RMSE at these horizons, and local level edged the benchmark at eight quarters. The two combinations performed similarly. The inverse-RMSE weights reduced RMSE by less than 0.005 percentage points at four and eight quarters and raised it slightly at one quarter.
 
-At eight quarters, AR($p$), direct AR, the Phillips curve, and the VAR had
-mean errors between $-1.55$ and $-1.16$ percentage points, indicating
-overprediction on average. Both combinations also overpredicted, by about
-0.9 percentage points. The four-quarter average and local-level model had
-mean errors near zero at that horizon.
+At eight quarters, AR($p$), direct AR, the Phillips curve, and the VAR had mean errors between $-1.55$ and $-1.16$ percentage points, indicating overprediction on average. Both combinations also overpredicted, by about 0.9 percentage points. The four-quarter average and local-level model had mean errors near zero at that horizon.
 
 ```{r}
 #| label: tbl-full-results
@@ -431,9 +367,7 @@ knitr::kable(dm_hln_tables$Table6_Comb_vs_Best, booktabs = TRUE,
 
 # Step 6: Selection of one model for post-2020 evaluation
 
-$$
-Score_j=\frac{rRMSE_{j,1}+rRMSE_{j,4}+rRMSE_{j,8}}{3}
-$$
+$$Score_j=\frac{rRMSE_{j,1}+rRMSE_{j,4}+rRMSE_{j,8}}{3}$$
 
 ```{r}
 #| label: tbl-selection
@@ -445,16 +379,11 @@ knitr::kable(selection, digits = 3, booktabs = TRUE,
   caption = "Selection scores, targets through 2019Q4 (lower is better).")
 ```
 
-The fixed-persistence gap model is selected for monitoring. Its average
-relative RMSE through 2019Q4 was 0.944, compared with 0.978 for the next
-model, gap AR. The difference exceeds 0.01, so the simplicity rule does not
-change the selection.
+The fixed-persistence gap model is selected for monitoring. Its average relative RMSE through 2019Q4 was 0.944, compared with 0.978 for the next model, gap AR. The difference exceeds 0.01, so the simplicity rule does not change the selection.
 
 ## Sensitivity to the evaluation period
 
-We kept the original forecasts and recalculated each model's score by
-restricting the target quarters. Relative RMSE uses the four-quarter-average
-benchmark within each subsample and horizon.
+We kept the original forecasts and recalculated each model's score by restricting the target quarters. Relative RMSE uses the four-quarter-average benchmark within each subsample and horizon.
 
 ```{r}
 #| label: tbl-selection-sensitivity
@@ -484,29 +413,16 @@ knitr::kable(subsample_summary, digits = 3, booktabs = TRUE,
              caption = "Average relative RMSE across horizons by target sample.")
 ```
 
-Fixed gap had the lowest average relative RMSE when 2008Q4 was omitted and
-over 2009–2019. In 2000–2007, gap AR had the lowest raw score (0.996), with the
-four-quarter average (1.000) and fixed gap (1.003) within the 0.01 simplicity
-threshold. The monitoring choice uses the full assigned sample.
+Fixed gap had the lowest average relative RMSE when 2008Q4 was omitted and over 2009–2019. In 2000–2007, gap AR had the lowest raw score (0.996), with the four-quarter average (1.000) and fixed gap (1.003) within the 0.01 simplicity threshold. The monitoring choice uses the full assigned sample.
 
 # Step 7: Monitoring
 
-The selected model is the fixed-persistence gap forecast. Its settings were
-fixed before any post-2020 data were used: the local mean
-$\tau_t=0.95\tau_{t-1}+0.05\pi_t$, started at $\tau_{1960Q1}=\pi_{1960Q1}$,
-and gap persistence 0.46. The model has no estimated coefficients, so
-"estimate once through 2019Q4 and keep fixed" means these two values never
-change. The one-step forecast made at origin $t-1$ is
+The selected model is the fixed-persistence gap forecast. Its settings were fixed before any post-2020 data were used: the local mean $\tau_t=0.95\tau_{t-1}+0.05\pi_t$, started at $\tau_{1960Q1}=\pi_{1960Q1}$, and gap persistence 0.46. The model has no estimated coefficients, so "estimate once through 2019Q4 and keep fixed" means these two values never change. The one-step forecast made at origin $t-1$ is
 
-$$
-\hat\pi_{t|t-1}=\tau_{t-1}+0.46\,(\pi_{t-1}-\tau_{t-1}),
-\qquad e_t=\pi_t-\hat\pi_{t|t-1}.
-$$
+$$\hat\pi_{t|t-1}=\tau_{t-1}+0.46\,(\pi_{t-1}-\tau_{t-1}),
+\qquad e_t=\pi_t-\hat\pi_{t|t-1}.$$
 
-The local mean is a one-sided filter, so $\tau_{t-1}$ uses only inflation
-through $t-1$. After 2019Q4 the same recursion simply continues as each new
-quarter is observed; nothing is re-estimated. The monitoring limits come from
-the historical one-step fitted errors, 1960Q2-2019Q4.
+The local mean is a one-sided filter, so $\tau_{t-1}$ uses only inflation through $t-1$. After 2019Q4 the same recursion simply continues as each new quarter is observed; nothing is re-estimated. The monitoring limits come from the historical one-step fitted errors, 1960Q2-2019Q4.
 
 ```{r}
 #| label: monitoring-setup
@@ -546,8 +462,7 @@ knitr::kable(
   caption = "Monitoring limits from one-step fitted errors, 1960Q2-2019Q4 (percentage points).")
 ```
 
-The control limits treat the reference errors as roughly independent. We
-check that assumption with the ACF of the 1960Q2-2019Q4 one-step errors.
+The control limits treat the reference errors as roughly independent. We check that assumption with the ACF of the 1960Q2-2019Q4 one-step errors.
 
 ```{r}
 #| label: reference-acf
@@ -562,13 +477,7 @@ pre |>
   labs(x = "Lag (quarters)", y = "ACF")
 ```
 
-The reference errors are not white noise: the Ljung-Box statistic through
-lag 8 is `r sprintf("%.1f", ref_lb$statistic)`
-($p$ `r if (ref_lb$p.value < 0.001) "< 0.001" else paste("=", sprintf("%.3f", ref_lb$p.value))`). Because
-the model's persistence is fixed rather than estimated, some dynamics are left
-in the errors. As in the Week 13 case study, we therefore read the monitoring
-limits in this section as approximate warning thresholds rather than exact
-false-alarm rates.
+The reference errors are not white noise: the Ljung-Box statistic through lag 8 is `r sprintf("%.1f", ref_lb$statistic)` ($p$ `r if (ref_lb$p.value < 0.001) "< 0.001" else paste("=", sprintf("%.3f", ref_lb$p.value))`). Because the model's persistence is fixed rather than estimated, some dynamics are left in the errors. As in the Week 13 case study, we therefore read the monitoring limits in this section as approximate warning thresholds rather than exact false-alarm rates.
 
 ```{r}
 #| label: tbl-monitoring-accuracy
@@ -621,48 +530,20 @@ surge <- post |> filter(qtr >= yearquarter("2021 Q1"), qtr <= yearquarter("2022 
 largest <- post |> slice_max(abs(error), n = 1)
 ```
 
-The limits are wide, `r sprintf("%.2f", LCL)` to `r sprintf("%.2f", UCL)`
-percentage points, because the historical errors include the 1970s and
-2008Q4. `r if (sum(post$outside) == 0) "No post-2020 error falls outside them" else paste(sum(post$outside), "post-2020 errors fall outside them")`;
-the largest is `r sprintf("%.2f", largest$error)` in `r format(largest$qtr)`.
-One-step RMSE over 2020Q1-2026Q2 (`r sprintf("%.2f", mon_acc[2, "RMSE"])`)
-is lower than over the 2000Q1-2019Q4 historical comparison
-(`r sprintf("%.2f", mon_acc[1, "RMSE"])`), so overall error variability did
-not increase.
+The limits are wide, `r sprintf("%.2f", LCL)` to `r sprintf("%.2f", UCL)` percentage points, because the historical errors include the 1970s and 2008Q4. `r if (sum(post$outside) == 0) "No post-2020 error falls outside them" else paste(sum(post$outside), "post-2020 errors fall outside them")`; the largest is `r sprintf("%.2f", largest$error)` in `r format(largest$qtr)`. One-step RMSE over 2020Q1-2026Q2 (`r sprintf("%.2f", mon_acc[2, "RMSE"])`) is lower than over the 2000Q1-2019Q4 historical comparison (`r sprintf("%.2f", mon_acc[1, "RMSE"])`), so overall error variability did not increase.
 
-The errors are not patternless, however. During the 2021-2022 surge,
-`r sum(surge$error > 0)` of `r nrow(surge)` errors from 2021Q1 to 2022Q2 were
-positive, with a mean of `r sprintf("%.2f", mean(surge$error))` percentage
-points: the model repeatedly underpredicted rising inflation, because the
-slow-moving local mean and the 0.46 gap persistence pull each forecast back
-toward the pre-surge level. The run ended when inflation fell in 2022Q3
-(error `r sprintf("%.2f", post$error[post$qtr == yearquarter("2022 Q3")])`).
-From 2023Q1 onward the mean error is `r sprintf("%.2f", mon_acc[3, "ME"])`
-and RMSE is `r sprintf("%.2f", mon_acc[3, "RMSE"])`, with no further run of
-same-sign errors.
+The errors are not patternless, however. During the 2021-2022 surge, `r sum(surge$error > 0)` of `r nrow(surge)` errors from 2021Q1 to 2022Q2 were positive, with a mean of `r sprintf("%.2f", mean(surge$error))` percentage points: the model repeatedly underpredicted rising inflation, because the slow-moving local mean and the 0.46 gap persistence pull each forecast back toward the pre-surge level. The run ended when inflation fell in 2022Q3 (error `r sprintf("%.2f", post$error[post$qtr == yearquarter("2022 Q3")])`). From 2023Q1 onward the mean error is `r sprintf("%.2f", mon_acc[3, "ME"])` and RMSE is `r sprintf("%.2f", mon_acc[3, "RMSE"])`, with no further run of same-sign errors.
 
 ## CUSUM and EWMA
 
-The Shewhart chart above flags a single unusually large error. It is not
-designed to detect a run of moderate errors on the same side. CUSUM and EWMA
-(NIST/SEMATECH, n.d.; Week 13 case study) carry information forward from
-earlier errors, so they can reveal sustained
-bias even when no individual error crosses the Shewhart limits. Both use the
-same fixed pre-2020 reference mean $\mu_0$ (CL) and standard deviation $s_0$.
+The Shewhart chart above flags a single unusually large error. It is not designed to detect a run of moderate errors on the same side. CUSUM and EWMA (NIST/SEMATECH, n.d.; Week 13 case study) carry information forward from earlier errors, so they can reveal sustained bias even when no individual error crosses the Shewhart limits. Both use the same fixed pre-2020 reference mean $\mu_0$ (CL) and standard deviation $s_0$.
 
-The upper CUSUM accumulates underprediction and the lower CUSUM accumulates
-overprediction, starting at zero:
+The upper CUSUM accumulates underprediction and the lower CUSUM accumulates overprediction, starting at zero:
 
-$$
-C_t^+=\max\{0,\,C_{t-1}^++e_t-\mu_0-K\},\qquad
-C_t^-=\min\{0,\,C_{t-1}^-+e_t-\mu_0+K\},
-$$
+$$C_t^+=\max\{0,\,C_{t-1}^++e_t-\mu_0-K\},\qquad
+C_t^-=\min\{0,\,C_{t-1}^-+e_t-\mu_0+K\},$$
 
-with $K=0.5s_0$ and signal limits $\pm H$, $H=5s_0$. The EWMA gives the
-newest error 20% of the weight, $Z_t=0.2e_t+0.8Z_{t-1}$ with $Z_0=\mu_0$, and
-its limits are
-$\mu_0\pm 3s_0\sqrt{\tfrac{\lambda}{2-\lambda}\left(1-(1-\lambda)^{2t}\right)}$
-with $\lambda=0.2$.
+with $K=0.5s_0$ and signal limits $\pm H$, $H=5s_0$. The EWMA gives the newest error 20% of the weight, $Z_t=0.2e_t+0.8Z_{t-1}$ with $Z_0=\mu_0$, and its limits are $\mu_0\pm 3s_0\sqrt{\tfrac{\lambda}{2-\lambda}\left(1-(1-\lambda)^{2t}\right)}$ with $\lambda=0.2$.
 
 ```{r}
 #| label: cusum-ewma
@@ -724,21 +605,9 @@ ggplot(lines_df, aes(x = as.Date(qtr), y = value)) +
   theme(legend.position = "top")
 ```
 
-The Shewhart chart never signals, but both memory-based charts do. The upper
-CUSUM crosses $H$ = `r sprintf("%.2f", H)` in
-`r paste(cusum_q, collapse = ", ")`, and the EWMA leaves its limits in
-`r paste(ewma_q, collapse = ", ")`. This is the accumulated underprediction of
-the 2021-2022 surge: no single quarter was extreme, but the errors were
-consistently positive. Both signals clear the next quarter, after inflation
-falls in 2022Q3. The EWMA has stayed near CL since 2024 and the upper CUSUM
-returned to zero in 2024, so the warning did not recur.
+The Shewhart chart never signals, but both memory-based charts do. The upper CUSUM crosses $H$ = `r sprintf("%.2f", H)` in `r paste(cusum_q, collapse = ", ")`, and the EWMA leaves its limits in `r paste(ewma_q, collapse = ", ")`. This is the accumulated underprediction of the 2021-2022 surge: no single quarter was extreme, but the errors were consistently positive. Both signals clear the next quarter, after inflation falls in 2022Q3. The EWMA has stayed near CL since 2024 and the upper CUSUM returned to zero in 2024, so the warning did not recur.
 
-**Monitoring decision.** Because the only warning cleared after one quarter
-and no further signal has appeared through 2026Q2, we would keep using the
-fixed-gap model with its pre-2020 settings and continue monitoring each new
-quarter with the Shewhart, CUSUM, and EWMA charts. A renewed run of
-same-sign errors that triggers CUSUM or EWMA again would be the point to
-revisit the model.
+**Monitoring decision.** Because the only warning cleared after one quarter and no further signal has appeared through 2026Q2, we would keep using the fixed-gap model with its pre-2020 settings and continue monitoring each new quarter with the Shewhart, CUSUM, and EWMA charts. A renewed run of same-sign errors that triggers CUSUM or EWMA again would be the point to revisit the model.
 
 # Step 8: Conclusions
 
@@ -770,84 +639,28 @@ knitr::kable(claim3, booktabs = TRUE,
   caption = "Claim 3: additional DM-HLN tests (more complex model listed first).")
 ```
 
-1. **A simple benchmark is difficult to beat consistently.** *Supported.*
-   Several models had lower RMSE than the four-quarter average, including
-   fixed gap at all three horizons and gap AR and both combinations at
-   $h=4$ and $h=8$. None of those improvements is significant at any horizon;
-   the closest is fixed gap at $h=4$ ($p=0.051$). So no model has both lower
-   RMSE and a significant DM-HLN result at two or more horizons.
+1.  **A simple benchmark is difficult to beat consistently.** *Supported.* Several models had lower RMSE than the four-quarter average, including fixed gap at all three horizons and gap AR and both combinations at $h=4$ and $h=8$. None of those improvements is significant at any horizon; the closest is fixed gap at $h=4$ ($p=0.051$). So no model has both lower RMSE and a significant DM-HLN result at two or more horizons.
 
-2. **Allowing the typical inflation level to change improves forecasts.**
-   *Partially supported.* Gap AR beats AR($p$) on RMSE at all three horizons
-   and the difference is significant at $h=4$ ($p=0.028$) and $h=8$
-   ($p=0.005$). The local-level model has lower RMSE than AR($p$) at $h=1$ and
-   $h=8$, but none of its differences is significant, so only one of the two
-   changing-mean models meets the criterion.
+2.  **Allowing the typical inflation level to change improves forecasts.** *Partially supported.* Gap AR beats AR($p$) on RMSE at all three horizons and the difference is significant at $h=4$ ($p=0.028$) and $h=8$ ($p=0.005$). The local-level model has lower RMSE than AR($p$) at $h=1$ and $h=8$, but none of its differences is significant, so only one of the two changing-mean models meets the criterion.
 
-3. **More complex models are not automatically more accurate.** *Supported.*
-   The Phillips curve and the VAR have higher RMSE than their simpler
-   comparisons (direct AR and AR($p$)) at every horizon, and the estimated gap
-   AR is worse than the fixed-gap model at every horizon. Inverse-RMSE weights
-   beat equal weights by only 0.004 at $h=4$ and $h=8$ and lose slightly at
-   $h=1$. None of these differences is significant, so the more complex
-   models show no consistent advantage.
+3.  **More complex models are not automatically more accurate.** *Supported.* The Phillips curve and the VAR have higher RMSE than their simpler comparisons (direct AR and AR($p$)) at every horizon, and the estimated gap AR is worse than the fixed-gap model at every horizon. Inverse-RMSE weights beat equal weights by only 0.004 at $h=4$ and $h=8$ and lose slightly at $h=1$. None of these differences is significant, so the more complex models show no consistent advantage.
 
-4. **There is no universal winner.** *Not supported.* Fixed gap has the
-   lowest RMSE at $h=1$, $h=4$, and $h=8$, so the leading model does not
-   change across horizons. Its lead at $h=1$ is small, though (3.00 vs. 3.03
-   for the local level), and it depends on 2008Q4.
+4.  **There is no universal winner.** *Not supported.* Fixed gap has the lowest RMSE at $h=1$, $h=4$, and $h=8$, so the leading model does not change across horizons. Its lead at $h=1$ is small, though (3.00 vs. 3.03 for the local level), and it depends on 2008Q4.
 
-5. **The selected model remained stable after 2020.** *Partially
-   supported.* No post-2020 error leaves the Shewhart limits, and one-step
-   RMSE over 2020Q1-2026Q2 is below its 2000Q1-2019Q4 level
-   (@fig-monitoring-chart). But the model
-   underpredicted in 5 of 6 quarters from 2021Q1 to 2022Q2, and both CUSUM and
-   EWMA give one warning in 2022Q2 (@fig-cusum-ewma). The warning clears the
-   next quarter and does not recur, which matches the guide's "isolated
-   warning but no continuing pattern." We would keep using fixed gap and
-   continue monitoring.
+5.  **The selected model remained stable after 2020.** *Partially supported.* No post-2020 error leaves the Shewhart limits, and one-step RMSE over 2020Q1-2026Q2 is below its 2000Q1-2019Q4 level (@fig-monitoring-chart). But the model underpredicted in 5 of 6 quarters from 2021Q1 to 2022Q2, and both CUSUM and EWMA give one warning in 2022Q2 (@fig-cusum-ewma). The warning clears the next quarter and does not recur, which matches the guide's "isolated warning but no continuing pattern." We would keep using fixed gap and continue monitoring.
 
 ## Summary
 
-Simple forecasts are hard to beat. The fixed-persistence gap model had the
-lowest RMSE at every horizon and was selected for monitoring, but no model
-improved on the four-quarter average by a statistically significant margin,
-and fixed gap's one-quarter edge depends on 2008Q4. The clearest evidence is
-that letting the inflation level drift helps at longer horizons: gap AR
-significantly beats AR($p$) at four and eight quarters. Added complexity did
-not help. Unemployment, a VAR in levels, estimated gap persistence, and
-estimated combination weights never produced a significant gain, and the VAR
-diagnostics point to misspecification. After 2020, the selected model stayed
-inside its Shewhart limits and has been accurate since 2023, but it
-underpredicted the 2021-2022 surge for about six quarters, which CUSUM and
-EWMA flag as a single warning in 2022Q2. The slow-moving local mean that
-helps in calm periods is the same feature that makes the model lag a sudden
-shift in inflation.
+Simple forecasts are hard to beat. The fixed-persistence gap model had the lowest RMSE at every horizon and was selected for monitoring, but no model improved on the four-quarter average by a statistically significant margin, and fixed gap's one-quarter edge depends on 2008Q4. The clearest evidence is that letting the inflation level drift helps at longer horizons: gap AR significantly beats AR($p$) at four and eight quarters. Added complexity did not help. Unemployment, a VAR in levels, estimated gap persistence, and estimated combination weights never produced a significant gain, while the VAR reverts to a fixed long-run mean despite inflation's mean breaks and shows signs of residual misspecification. After 2020, the selected model stayed inside its Shewhart limits and has been accurate since 2023, but it underpredicted the 2021-2022 surge for about six quarters, which CUSUM and EWMA flag as a single warning in 2022Q2. The slow-moving local mean that helps in calm periods is the same feature that makes the model lag a sudden shift in inflation.
 
 ## Sources
 
-- Faust, J., and Wright, J. H. (2013). "Forecasting Inflation." In
-  *Handbook of Economic Forecasting*, Volume 2A.
-  [Link](https://search.library.berkeley.edu/permalink/01UCS_BER/ppt38b/cdi_elsevier_sciencedirect_doi_10_1016_B978_0_444_53683_9_00001_3).
-- U.S. Bureau of Labor Statistics and Board of Governors of the Federal
-  Reserve System. `CPIAUCSL`, `UNRATE`, and `TB3MS`, from FRED, Federal Reserve
-  Bank of St. Louis, via the course data files.
-- Hyndman, R. J., and Athanasopoulos, G. *Forecasting: Principles and
-  Practice*, 3rd ed.,
-  [stationarity](https://otexts.com/fpp3/stationarity.html),
-  [time-series cross-validation](https://otexts.com/fpp3/toolbox.html#time-series-cross-validation),
-  and [evaluating point forecast accuracy](https://otexts.com/fpp3/toolbox.html#sec-accuracy).
-- Diebold, F. X., and Mariano, R. S. (1995). "Comparing Predictive Accuracy."
-  *Journal of Business & Economic Statistics*, 13(3), 253-263.
-- Harvey, D., Leybourne, S., and Newbold, P. (1997). "Testing the Equality of
-  Prediction Mean Squared Errors." *International Journal of Forecasting*,
-  13(2), 281-291.
-- Lütkepohl, H. (2005). *New Introduction to Multiple Time Series Analysis*.
-  Springer.
-- NIST/SEMATECH. *e-Handbook of Statistical Methods*, sections on CUSUM and
-  EWMA control charts.
-  [Link](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc32.htm).
+- Faust, J., and Wright, J. H. (2013). "Forecasting Inflation." In *Handbook of Economic Forecasting*, Volume 2A. [Link](https://search.library.berkeley.edu/permalink/01UCS_BER/ppt38b/cdi_elsevier_sciencedirect_doi_10_1016_B978_0_444_53683_9_00001_3).
+- U.S. Bureau of Labor Statistics and Board of Governors of the Federal Reserve System. `CPIAUCSL`, `UNRATE`, and `TB3MS`, from FRED, Federal Reserve Bank of St. Louis, via the course data files.
+- Hyndman, R. J., and Athanasopoulos, G. *Forecasting: Principles and Practice*, 3rd ed., [stationarity](https://otexts.com/fpp3/stationarity.html), [time-series cross-validation](https://otexts.com/fpp3/toolbox.html#time-series-cross-validation), and [evaluating point forecast accuracy](https://otexts.com/fpp3/toolbox.html#sec-accuracy).
+- Diebold, F. X., and Mariano, R. S. (1995). "Comparing Predictive Accuracy." *Journal of Business & Economic Statistics*, 13(3), 253-263.
+- Harvey, D., Leybourne, S., and Newbold, P. (1997). "Testing the Equality of Prediction Mean Squared Errors." *International Journal of Forecasting*, 13(2), 281-291.
+- Lütkepohl, H. (2005). *New Introduction to Multiple Time Series Analysis*. Springer.
+- NIST/SEMATECH. *e-Handbook of Statistical Methods*, sections on CUSUM and EWMA control charts. [Link](https://www.itl.nist.gov/div898/handbook/pmc/section3/pmc32.htm).
 - DATASCI 271, Week 13 case study (Shewhart, CUSUM, and EWMA monitoring).
-- R `urca` documentation for
-  [ADF](https://search.r-project.org/CRAN/refmans/urca/html/ur.df.html) and
-  [KPSS](https://search.r-project.org/CRAN/refmans/urca/html/ur.kpss.html).
+- R `urca` documentation for [ADF](https://search.r-project.org/CRAN/refmans/urca/html/ur.df.html) and [KPSS](https://search.r-project.org/CRAN/refmans/urca/html/ur.kpss.html).
